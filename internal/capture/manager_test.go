@@ -279,7 +279,14 @@ func TestEphemeralMode(t *testing.T) {
 }
 
 func TestAutoFallsBackToService(t *testing.T) {
-	m, cs := newTestManager(t, appPod("web-1", "10.1.0.5"), webService(), webDeployment())
+	// El puerto de control acepta conexiones pero nunca responde, como una IP inalcanzable:
+	// la alternativa no debe esperar a que se agote el timeout HTTP para un agente ya terminado.
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(hang.Close)
+	_, hp, _ := net.SplitHostPort(strings.TrimPrefix(hang.URL, "http://"))
+	hport, _ := strconv.Atoi(hp)
+	m, cs := newTestManager(t, appPod("web-1", "127.0.0.1"), webService(), webDeployment())
+	m.cfg.ControlPort = int32(hport)
 	ctx := context.Background()
 	v, err := m.Create(ctx, CreateRequest{Kind: KindDeployment, Name: "web", Port: 8080})
 	if err != nil {

@@ -78,6 +78,7 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 	control := net.JoinHostPort(podIP, strconv.Itoa(int(m.cfg.ControlPort)))
 	m.update(id, func(x *Capture) { x.ControlAddr = control })
 
+	agentRunning := false
 	err = m.waitFor(ctx, func() (bool, error) {
 		p, err := pods.Get(ctx, c.Pod, metav1.GetOptions{})
 		if err != nil {
@@ -88,6 +89,7 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 			return false, nil
 		}
 		if t := st.State.Terminated; t != nil {
+			agentRunning = false
 			msg := strings.TrimSpace(t.Message)
 			if msg == "" {
 				msg = t.Reason
@@ -97,14 +99,18 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 		if w := st.State.Waiting; w != nil && (strings.Contains(w.Reason, "ImagePull") || w.Reason == "ErrImageNeverPull" || w.Reason == "InvalidImageName") {
 			return false, fmt.Errorf("no se pudo descargar la imagen %s: %s %s", m.cfg.MitmImage, w.Reason, w.Message)
 		}
-		if st.State.Running == nil {
+		agentRunning = st.State.Running != nil
+		if !agentRunning {
 			return false, nil
 		}
 		return m.agentHealthy(ctx, control), nil
 	})
 	if err != nil {
 		// Si el agente quedó vivo pero no responde, intentar pararlo para que quite las reglas.
-		_ = m.stopAgent(context.Background(), control, c.Token)
+		// Si ya terminó no hay nada que parar (y la IP podría no responder, lo que retrasaría la alternativa).
+		if agentRunning {
+			_ = m.stopAgent(context.Background(), control, c.Token)
+		}
 		return err
 	}
 	m.update(id, func(x *Capture) {
