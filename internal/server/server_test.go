@@ -64,6 +64,34 @@ func TestProxyRewritesHostAndInjectsBanner(t *testing.T) {
 	}
 }
 
+// La barra cambia según la captura, así que la página principal no se puede cachear.
+func TestIndexWithBannerIsNotCached(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Etag", `"v1"`)
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<html><body>mitmweb</body></html>")
+	}))
+	defer backend.Close()
+	ts := httptest.NewServer(newTestServer(strings.TrimPrefix(backend.URL, "http://"), ""))
+	defer ts.Close()
+
+	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req.AddCookie(&http.Cookie{Name: CookieName, Value: "c1"})
+	req.Header.Set("If-None-Match", `"v1"`)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Etag") != "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+}
+
 func TestRootWithoutCaptureRedirectsToUI(t *testing.T) {
 	ts := httptest.NewServer(newTestServer("127.0.0.1:1", ""))
 	defer ts.Close()

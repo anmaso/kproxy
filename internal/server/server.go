@@ -182,6 +182,12 @@ func newProxy(addr string, banner []byte) *httputil.ReverseProxy {
 				pr.Out.Header.Set("Origin", "http://"+addr)
 			}
 			pr.Out.Header.Del("Accept-Encoding")
+			// La página principal lleva la barra de la captura, pero el ETag de mitmweb es igual
+			// en todas: sin esto el navegador recibe un 304 y muestra la barra de otra captura.
+			if pr.In.URL.Path == "/" {
+				pr.Out.Header.Del("If-None-Match")
+				pr.Out.Header.Del("If-Modified-Since")
+			}
 			// No enviar a mitmweb las credenciales de Kproxy.
 			pr.Out.Header.Del("Authorization")
 		},
@@ -198,6 +204,9 @@ func newProxy(addr string, banner []byte) *httputil.ReverseProxy {
 			resp.Body = io.NopCloser(bytes.NewReader(body))
 			resp.ContentLength = int64(len(body))
 			resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			resp.Header.Del("Etag")
+			resp.Header.Del("Last-Modified")
+			resp.Header.Set("Cache-Control", "no-store")
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
