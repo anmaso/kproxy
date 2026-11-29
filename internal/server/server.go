@@ -1,4 +1,4 @@
-// Package server sirve la UI y la API de Kproxy, y hace de proxy hacia mitmweb.
+// Package server serves Kproxy's UI and API, and proxies to mitmweb.
 package server
 
 import (
@@ -25,14 +25,14 @@ import (
 	"github.com/anmaso/kproxy/internal/config"
 )
 
-// Prefix es la ruta reservada para la UI y la API de Kproxy. Todo lo demás va a mitmweb,
-// que solo funciona servido desde la raíz.
+// Prefix is the path reserved for Kproxy's UI and API. Everything else goes to mitmweb,
+// which only works when served from the root.
 const Prefix = "/_kproxy/"
 
-// CookieName guarda qué captura está viendo el usuario en mitmweb.
+// CookieName stores which capture the user is viewing in mitmweb.
 const CookieName = "kproxy_capture"
 
-// Manager es lo que el servidor necesita de capture.Manager.
+// Manager is what the server needs from capture.Manager.
 type Manager interface {
 	List() []capture.View
 	Get(id string) (capture.Capture, bool)
@@ -41,7 +41,7 @@ type Manager interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// Server es el handler HTTP de Kproxy.
+// Server is Kproxy's HTTP handler.
 type Server struct {
 	mgr     Manager
 	cs      kubernetes.Interface
@@ -51,7 +51,7 @@ type Server struct {
 	targets func(ctx context.Context) (any, error)
 }
 
-// New crea el servidor. static contiene index.html.
+// New creates the server. static holds index.html.
 func New(mgr Manager, cs kubernetes.Interface, cfg config.Config, static fs.FS) *Server {
 	s := &Server{mgr: mgr, cs: cs, cfg: cfg, static: static, mux: http.NewServeMux()}
 	s.targets = func(ctx context.Context) (any, error) { return capture.ListTargets(ctx, s.cs, s.cfg.Namespace) }
@@ -71,7 +71,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, pass, ok := r.BasicAuth()
 		if !ok || subtle.ConstantTimeCompare([]byte(pass), []byte(s.cfg.Password)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="kproxy"`)
-			http.Error(w, "autenticación requerida", http.StatusUnauthorized)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 	}
@@ -115,7 +115,7 @@ func (s *Server) listCaptures(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) createCapture(w http.ResponseWriter, r *http.Request) {
 	var req capture.CreateRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("petición inválida: %w", err))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
 	v, err := s.mgr.Create(r.Context(), req)
@@ -140,7 +140,7 @@ func (s *Server) deleteCapture(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// open fija la captura a ver y lleva al usuario a mitmweb.
+// open selects the capture to view and takes the user to mitmweb.
 func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, ok := s.mgr.WebAddr(id); !ok {
@@ -151,7 +151,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// proxy reenvía a mitmweb de la captura elegida con la cookie.
+// proxy forwards to the mitmweb of the capture selected by the cookie.
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	id := ""
 	if c, err := r.Cookie(CookieName); err == nil {
@@ -163,7 +163,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, Prefix, http.StatusFound)
 			return
 		}
-		http.Error(w, "no hay ninguna captura abierta; vuelve a "+Prefix, http.StatusNotFound)
+		http.Error(w, "no capture is open; go back to "+Prefix, http.StatusNotFound)
 		return
 	}
 	c, _ := s.mgr.Get(id)
@@ -175,20 +175,20 @@ func newProxy(addr string, banner []byte) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
-			// mitmweb rechaza Host u Origin que no sean suyos (protección contra DNS rebinding
-			// y comprobación de origen del websocket), así que los reescribimos.
+			// mitmweb rejects a Host or Origin that is not its own (DNS rebinding protection
+			// and the websocket origin check), so we rewrite them.
 			pr.Out.Host = addr
 			if pr.In.Header.Get("Origin") != "" {
 				pr.Out.Header.Set("Origin", "http://"+addr)
 			}
 			pr.Out.Header.Del("Accept-Encoding")
-			// La página principal lleva la barra de la captura, pero el ETag de mitmweb es igual
-			// en todas: sin esto el navegador recibe un 304 y muestra la barra de otra captura.
+			// The main page carries the capture's bar, but mitmweb's ETag is the same for every
+			// capture: without this the browser gets a 304 and shows another capture's bar.
 			if pr.In.URL.Path == "/" {
 				pr.Out.Header.Del("If-None-Match")
 				pr.Out.Header.Del("If-Modified-Since")
 			}
-			// No enviar a mitmweb las credenciales de Kproxy.
+			// Do not send Kproxy's credentials to mitmweb.
 			pr.Out.Header.Del("Authorization")
 		},
 		ModifyResponse: func(resp *http.Response) error {
@@ -210,13 +210,13 @@ func newProxy(addr string, banner []byte) *httputil.ReverseProxy {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			slog.Warn("proxy a mitmweb", "addr", addr, "err", err)
-			http.Error(w, "no se pudo conectar con mitmweb ("+addr+"): "+err.Error(), http.StatusBadGateway)
+			slog.Warn("proxy to mitmweb", "addr", addr, "err", err)
+			http.Error(w, "could not connect to mitmweb ("+addr+"): "+err.Error(), http.StatusBadGateway)
 		},
 	}
 }
 
-// injectBanner añade una barra de Kproxy a la página de mitmweb.
+// injectBanner adds a Kproxy bar to the mitmweb page.
 func injectBanner(body, banner []byte) []byte {
 	if i := bytes.LastIndex(body, []byte("</body>")); i >= 0 {
 		out := make([]byte, 0, len(body)+len(banner))
@@ -229,13 +229,13 @@ func injectBanner(body, banner []byte) []byte {
 
 func bannerHTML(c *capture.Capture) []byte {
 	target := fmt.Sprintf("%s/%s", c.Kind, c.Name)
-	detail := fmt.Sprintf("pod %s · puerto %d · contenedor efímero", c.Pod, c.PodPort)
+	detail := fmt.Sprintf("pod %s · port %d · ephemeral container", c.Pod, c.PodPort)
 	if c.Mode == capture.ModeService {
-		detail = fmt.Sprintf("service %s · puerto %d · modo Service", c.Service, c.ServicePort)
+		detail = fmt.Sprintf("service %s · port %d · Service mode", c.Service, c.ServicePort)
 	}
 	return []byte(`<div id="kproxy-bar" style="position:fixed;right:12px;bottom:34px;z-index:99999;` +
 		`font:13px system-ui,sans-serif;background:#1f2937;color:#f9fafb;border-radius:8px;` +
 		`padding:8px 12px;box-shadow:0 4px 14px rgba(0,0,0,.25);display:flex;gap:12px;align-items:center">` +
 		`<span><b>Kproxy</b> · ` + html.EscapeString(target) + ` <span style="opacity:.7">(` + html.EscapeString(detail) + `)</span></span>` +
-		`<a href="/_kproxy/" style="color:#93c5fd;text-decoration:none">← Volver a Kproxy</a></div>`)
+		`<a href="/_kproxy/" style="color:#93c5fd;text-decoration:none">← Back to Kproxy</a></div>`)
 }

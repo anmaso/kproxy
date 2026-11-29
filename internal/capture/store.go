@@ -10,13 +10,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// Store guarda las capturas para que sobrevivan a un reinicio de Kproxy.
+// Store persists captures so they survive a Kproxy restart.
 type Store interface {
 	Load(ctx context.Context) ([]*Capture, error)
 	Save(ctx context.Context, captures []*Capture) error
 }
 
-// ConfigMapStore guarda las capturas en un ConfigMap del namespace.
+// ConfigMapStore keeps captures in a ConfigMap in the namespace.
 type ConfigMapStore struct {
 	cs   kubernetes.Interface
 	ns   string
@@ -25,12 +25,12 @@ type ConfigMapStore struct {
 
 const storeKey = "captures.json"
 
-// NewConfigMapStore crea un Store respaldado por el ConfigMap ns/name.
+// NewConfigMapStore creates a Store backed by the ConfigMap ns/name.
 func NewConfigMapStore(cs kubernetes.Interface, ns, name string) *ConfigMapStore {
 	return &ConfigMapStore{cs: cs, ns: ns, name: name}
 }
 
-// Load lee las capturas guardadas. Un ConfigMap inexistente equivale a ninguna captura.
+// Load reads the stored captures. A missing ConfigMap means no captures.
 func (s *ConfigMapStore) Load(ctx context.Context) ([]*Capture, error) {
 	cm, err := s.cs.CoreV1().ConfigMaps(s.ns).Get(ctx, s.name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -48,7 +48,7 @@ func (s *ConfigMapStore) Load(ctx context.Context) ([]*Capture, error) {
 	return out, nil
 }
 
-// Save escribe todas las capturas.
+// Save writes all captures.
 func (s *ConfigMapStore) Save(ctx context.Context, captures []*Capture) error {
 	raw, err := json.Marshal(captures)
 	if err != nil {
@@ -74,7 +74,7 @@ func (s *ConfigMapStore) Save(ctx context.Context, captures []*Capture) error {
 	return err
 }
 
-// MemoryStore es un Store en memoria, útil para pruebas.
+// MemoryStore is an in-memory Store, useful for tests.
 type MemoryStore struct{ data []byte }
 
 func (m *MemoryStore) Load(context.Context) ([]*Capture, error) {

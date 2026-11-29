@@ -17,10 +17,10 @@ import (
 	"github.com/anmaso/kproxy/internal/config"
 )
 
-// ErrNotFound se devuelve cuando la captura no existe.
-var ErrNotFound = errors.New("captura no encontrada")
+// ErrNotFound is returned when the capture does not exist.
+var ErrNotFound = errors.New("capture not found")
 
-// Manager crea, vigila y para capturas.
+// Manager creates, watches and stops captures.
 type Manager struct {
 	cs    kubernetes.Interface
 	ns    string
@@ -29,7 +29,7 @@ type Manager struct {
 	http  *http.Client
 	log   *slog.Logger
 
-	// Tiempos de espera; variables para poder acortarlos en las pruebas.
+	// Timeouts; fields so tests can shorten them.
 	startTimeout time.Duration
 	pollInterval time.Duration
 
@@ -43,7 +43,7 @@ type run struct {
 	done   chan struct{}
 }
 
-// NewManager crea un Manager.
+// NewManager creates a Manager.
 func NewManager(cs kubernetes.Interface, cfg config.Config, store Store) *Manager {
 	return &Manager{
 		cs: cs, ns: cfg.Namespace, cfg: cfg, store: store,
@@ -56,7 +56,7 @@ func NewManager(cs kubernetes.Interface, cfg config.Config, store Store) *Manage
 	}
 }
 
-// Load recupera las capturas guardadas y arregla lo que quedó a medias si Kproxy se reinició.
+// Load restores the stored captures and cleans up anything left half-done if Kproxy restarted.
 func (m *Manager) Load(ctx context.Context) error {
 	list, err := m.store.Load(ctx)
 	if err != nil {
@@ -70,14 +70,14 @@ func (m *Manager) Load(ctx context.Context) error {
 	for _, c := range list {
 		switch c.Status {
 		case StatusStarting, StatusStopping:
-			// El arranque o la parada se interrumpió: deshacer todo para no dejar el Service cambiado.
-			m.log.Warn("captura interrumpida por un reinicio, limpiando", "id", c.ID)
+			// Start or stop was interrupted: undo everything so the Service is not left modified.
+			m.log.Warn("capture interrupted by a restart, cleaning up", "id", c.ID)
 			cp := *c
 			if err := m.teardown(ctx, &cp); err != nil {
-				m.update(c.ID, func(c *Capture) { c.Status, c.Message = StatusFailed, "limpieza pendiente: "+err.Error() })
+				m.update(c.ID, func(c *Capture) { c.Status, c.Message = StatusFailed, "cleanup pending: "+err.Error() })
 			} else {
 				m.update(c.ID, func(c *Capture) {
-					c.Status, c.Message = StatusFailed, "Kproxy se reinició mientras la captura arrancaba o paraba; se deshizo"
+					c.Status, c.Message = StatusFailed, "Kproxy restarted while the capture was starting or stopping; it was undone"
 				})
 			}
 		}
@@ -86,7 +86,7 @@ func (m *Manager) Load(ctx context.Context) error {
 	return m.persist(ctx)
 }
 
-// Run vigila periódicamente las capturas en marcha hasta que se cancela ctx.
+// Run periodically checks running captures until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
@@ -100,7 +100,7 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// List devuelve todas las capturas, la más reciente primero.
+// List returns all captures, most recent first.
 func (m *Manager) List() []View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -112,7 +112,7 @@ func (m *Manager) List() []View {
 	return out
 }
 
-// Get devuelve una copia de la captura.
+// Get returns a copy of the capture.
 func (m *Manager) Get(id string) (Capture, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -123,7 +123,7 @@ func (m *Manager) Get(id string) (Capture, bool) {
 	return *c, true
 }
 
-// WebAddr devuelve host:puerto de mitmweb si la captura está en marcha.
+// WebAddr returns mitmweb's host:port if the capture is running.
 func (m *Manager) WebAddr(id string) (string, bool) {
 	c, ok := m.Get(id)
 	if !ok || c.Status != StatusRunning || c.WebAddr == "" {
@@ -132,7 +132,7 @@ func (m *Manager) WebAddr(id string) (string, bool) {
 	return c.WebAddr, true
 }
 
-// Create valida la petición, registra la captura y la arranca en segundo plano.
+// Create validates the request, records the capture and starts it in the background.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if req.Mode == "" {
 		req.Mode = ModeAuto
@@ -140,7 +140,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 	switch req.Mode {
 	case ModeAuto, ModeEphemeral, ModeService:
 	default:
-		return View{}, fmt.Errorf("modo desconocido: %q", req.Mode)
+		return View{}, fmt.Errorf("unknown mode: %q", req.Mode)
 	}
 	r, err := resolve(ctx, m.cs, m.ns, req)
 	if err != nil {
@@ -150,11 +150,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 	canService := r.service != nil && r.servicePort > 0
 	switch {
 	case req.Mode == ModeEphemeral && !canEphemeral:
-		return View{}, fmt.Errorf("no hay ningún pod en marcha para %s/%s", req.Kind, req.Name)
+		return View{}, fmt.Errorf("no running pod for %s/%s", req.Kind, req.Name)
 	case req.Mode == ModeService && !canService:
-		return View{}, fmt.Errorf("el modo Service necesita un Service que exponga el puerto %d", req.Port)
+		return View{}, fmt.Errorf("Service mode needs a Service that exposes port %d", req.Port)
 	case req.Mode == ModeAuto && !canEphemeral && !canService:
-		return View{}, fmt.Errorf("no hay ningún pod en marcha ni Service para %s/%s", req.Kind, req.Name)
+		return View{}, fmt.Errorf("no running pod or Service for %s/%s", req.Kind, req.Name)
 	}
 
 	outbound := req.OutboundPorts
@@ -192,11 +192,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 		}
 		if c.Mode == ModeEphemeral && o.Mode == ModeEphemeral && o.Pod == c.Pod {
 			m.mu.Unlock()
-			return View{}, fmt.Errorf("el pod %s ya se está capturando", c.Pod)
+			return View{}, fmt.Errorf("pod %s is already being captured", c.Pod)
 		}
 		if c.Service != "" && o.Mode == ModeService && o.Service == c.Service {
 			m.mu.Unlock()
-			return View{}, fmt.Errorf("el service %s ya se está capturando", c.Service)
+			return View{}, fmt.Errorf("service %s is already being captured", c.Service)
 		}
 	}
 	m.captures[c.ID] = c
@@ -207,7 +207,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 	m.mu.Unlock()
 
 	if err := m.persist(ctx); err != nil {
-		m.log.Error("guardando estado", "err", err)
+		m.log.Error("saving state", "err", err)
 	}
 	go func() {
 		defer close(rn.done)
@@ -217,18 +217,18 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (View, error) {
 	return view, nil
 }
 
-// start arranca la captura según su modo, con la alternativa del modo auto.
+// start starts the capture in its mode, with the auto mode fallback.
 func (m *Manager) start(ctx context.Context, id string) {
 	c, _ := m.Get(id)
 	var err error
 	if c.Mode == ModeEphemeral {
 		err = m.startEphemeral(ctx, id)
 		if err != nil && c.RequestedMode == ModeAuto && c.Service != "" && ctx.Err() == nil {
-			m.log.Warn("contenedor efímero falló, usando modo Service", "id", id, "err", err)
+			m.log.Warn("ephemeral container failed, using Service mode", "id", id, "err", err)
 			first := err
 			m.update(id, func(c *Capture) {
 				c.Mode = ModeService
-				c.Message = "El contenedor efímero falló (" + first.Error() + "). Se usa el modo Service: solo se ve el tráfico entrante por el Service."
+				c.Message = "The ephemeral container failed (" + first.Error() + "). Using Service mode: only inbound traffic through the Service is captured."
 			})
 			err = m.startService(ctx, id)
 		}
@@ -236,11 +236,11 @@ func (m *Manager) start(ctx context.Context, id string) {
 		err = m.startService(ctx, id)
 	}
 	if err != nil {
-		m.log.Error("la captura no arrancó", "id", id, "err", err)
+		m.log.Error("capture failed to start", "id", id, "err", err)
 		cur, _ := m.Get(id)
 		if cur.Mode == ModeService {
 			if terr := m.teardownService(context.Background(), &cur); terr != nil {
-				err = fmt.Errorf("%v; además falló la limpieza: %v", err, terr)
+				err = fmt.Errorf("%v; cleanup also failed: %v", err, terr)
 			}
 		}
 		m.update(id, func(c *Capture) {
@@ -253,12 +253,12 @@ func (m *Manager) start(ctx context.Context, id string) {
 		})
 	} else {
 		m.update(id, func(c *Capture) { c.Status = StatusRunning })
-		m.log.Info("captura en marcha", "id", id)
+		m.log.Info("capture running", "id", id)
 	}
 	_ = m.persist(context.Background())
 }
 
-// Delete para la captura (si sigue activa) y la borra de la lista.
+// Delete stops the capture (if still active) and removes it from the list.
 func (m *Manager) Delete(ctx context.Context, id string) error {
 	m.mu.Lock()
 	c, ok := m.captures[id]
@@ -276,7 +276,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	}
 	cur, _ := m.Get(id)
 	if err := m.teardown(ctx, &cur); err != nil {
-		m.update(id, func(c *Capture) { c.Status, c.Message = StatusFailed, "No se pudo parar: "+err.Error() })
+		m.update(id, func(c *Capture) { c.Status, c.Message = StatusFailed, "Could not stop: "+err.Error() })
 		_ = m.persist(ctx)
 		return err
 	}
@@ -287,7 +287,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	return m.persist(ctx)
 }
 
-// teardown deshace todo lo que haya creado la captura. Es idempotente.
+// teardown undoes everything the capture created. It is idempotent.
 func (m *Manager) teardown(ctx context.Context, c *Capture) error {
 	if c.Mode == ModeService {
 		return m.teardownService(ctx, c)
@@ -295,7 +295,7 @@ func (m *Manager) teardown(ctx context.Context, c *Capture) error {
 	return m.stopEphemeral(ctx, c)
 }
 
-// reconcile detecta capturas cuyo pod desapareció o cuyo agente murió.
+// reconcile detects captures whose pod disappeared or whose agent died.
 func (m *Manager) reconcile(ctx context.Context) {
 	m.mu.Lock()
 	var list []Capture
@@ -315,7 +315,7 @@ func (m *Manager) reconcile(ctx context.Context) {
 		}
 		if problem != "" {
 			changed = true
-			m.log.Warn("captura caída", "id", c.ID, "motivo", problem)
+			m.log.Warn("capture down", "id", c.ID, "reason", problem)
 			m.update(c.ID, func(x *Capture) { x.Status, x.Message, x.WebAddr = StatusStopped, problem, "" })
 		}
 	}

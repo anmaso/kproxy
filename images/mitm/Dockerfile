@@ -1,4 +1,4 @@
-# Imagen del agente de captura: mitmproxy + iptables + kproxy-agent.
+# Capture agent image: mitmproxy + iptables + kproxy-agent.
 FROM mitmproxy/mitmproxy:11.0.2
 
 USER root

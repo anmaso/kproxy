@@ -23,7 +23,7 @@ func joinPorts(ps []int32) string {
 	return strings.Join(s, ",")
 }
 
-// agentEnv son las variables comunes del agente.
+// agentEnv returns the agent's common environment variables.
 func (m *Manager) agentEnv(c *Capture, mode string) []corev1.EnvVar {
 	return []corev1.EnvVar{
 		{Name: "KPROXY_MODE", Value: mode},
@@ -35,7 +35,7 @@ func (m *Manager) agentEnv(c *Capture, mode string) []corev1.EnvVar {
 	}
 }
 
-// ephemeralContainer construye el contenedor efímero que se inyecta en el pod.
+// ephemeralContainer builds the ephemeral container injected into the pod.
 func (m *Manager) ephemeralContainer(c *Capture) corev1.EphemeralContainer {
 	env := append(m.agentEnv(c, "transparent"),
 		corev1.EnvVar{Name: "KPROXY_INBOUND_PORTS", Value: strconv.Itoa(int(c.PodPort))},
@@ -55,23 +55,23 @@ func (m *Manager) ephemeralContainer(c *Capture) corev1.EphemeralContainer {
 	}}
 }
 
-// startEphemeral inyecta el agente en el pod y espera a que mitmweb responda.
+// startEphemeral injects the agent into the pod and waits for mitmweb to respond.
 func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 	c, _ := m.Get(id)
 	pods := m.cs.CoreV1().Pods(m.ns)
 	pod, err := pods.Get(ctx, c.Pod, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("leyendo el pod: %w", err)
+		return fmt.Errorf("reading pod: %w", err)
 	}
 	if pod.Status.PodIP == "" {
-		return fmt.Errorf("el pod %s no tiene IP todavía", pod.Name)
+		return fmt.Errorf("pod %s has no IP yet", pod.Name)
 	}
 	c.Container = "kproxy-" + c.ID
 	m.update(id, func(x *Capture) { x.Container = c.Container })
 
 	pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, m.ephemeralContainer(&c))
 	if _, err := pods.UpdateEphemeralContainers(ctx, pod.Name, pod, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("no se pudo añadir el contenedor efímero: %w", err)
+		return fmt.Errorf("could not add the ephemeral container: %w", err)
 	}
 
 	podIP := pod.Status.PodIP
@@ -94,10 +94,10 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 			if msg == "" {
 				msg = t.Reason
 			}
-			return false, fmt.Errorf("el agente terminó (código %d): %s", t.ExitCode, msg)
+			return false, fmt.Errorf("the agent exited (code %d): %s", t.ExitCode, msg)
 		}
 		if w := st.State.Waiting; w != nil && (strings.Contains(w.Reason, "ImagePull") || w.Reason == "ErrImageNeverPull" || w.Reason == "InvalidImageName") {
-			return false, fmt.Errorf("no se pudo descargar la imagen %s: %s %s", m.cfg.MitmImage, w.Reason, w.Message)
+			return false, fmt.Errorf("could not pull image %s: %s %s", m.cfg.MitmImage, w.Reason, w.Message)
 		}
 		agentRunning = st.State.Running != nil
 		if !agentRunning {
@@ -106,8 +106,8 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 		return m.agentHealthy(ctx, control), nil
 	})
 	if err != nil {
-		// Si el agente quedó vivo pero no responde, intentar pararlo para que quite las reglas.
-		// Si ya terminó no hay nada que parar (y la IP podría no responder, lo que retrasaría la alternativa).
+		// If the agent is alive but not responding, try to stop it so it removes its rules.
+		// If it already exited there is nothing to stop (and the IP might not answer, delaying the fallback).
 		if agentRunning {
 			_ = m.stopAgent(context.Background(), control, c.Token)
 		}
@@ -119,9 +119,9 @@ func (m *Manager) startEphemeral(ctx context.Context, id string) error {
 	return nil
 }
 
-// stopEphemeral pide al agente que quite las reglas iptables y termine.
+// stopEphemeral asks the agent to remove its iptables rules and exit.
 //
-// El contenedor efímero no se puede borrar: queda terminado en el pod hasta que el pod se recree.
+// Ephemeral containers cannot be removed: it stays terminated in the pod until the pod is recreated.
 func (m *Manager) stopEphemeral(ctx context.Context, c *Capture) error {
 	if c.ControlAddr == "" || c.Container == "" {
 		return nil
@@ -138,8 +138,8 @@ func (m *Manager) stopEphemeral(ctx context.Context, c *Capture) error {
 		return nil
 	}
 	if st == nil || st.State.Running == nil || !m.agentHealthy(ctx, c.ControlAddr) {
-		// El contenedor puede estar todavía arrancando: esperar a que responda para pararlo,
-		// o de lo contrario instalaría las reglas sin que nadie las quite.
+		// The container may still be starting: wait until it responds so we can stop it,
+		// otherwise it would install its rules with nobody left to remove them.
 		wctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 		gone := false
@@ -163,30 +163,30 @@ func (m *Manager) stopEphemeral(ctx context.Context, c *Capture) error {
 			return st.State.Running != nil && m.agentHealthy(wctx, c.ControlAddr), nil
 		})
 		if err != nil {
-			return fmt.Errorf("el agente no llegó a arrancar para poder pararlo: %w", err)
+			return fmt.Errorf("the agent never started, so it could not be stopped: %w", err)
 		}
 		if gone {
 			return nil
 		}
 	}
 	if err := m.stopAgent(ctx, c.ControlAddr, c.Token); err != nil {
-		return fmt.Errorf("el agente no respondió a la orden de parar: %w", err)
+		return fmt.Errorf("the agent did not respond to the stop request: %w", err)
 	}
 	return nil
 }
 
-// checkEphemeral devuelve un motivo si la captura ya no funciona.
+// checkEphemeral returns a reason if the capture no longer works.
 func (m *Manager) checkEphemeral(ctx context.Context, c *Capture) string {
 	p, err := m.cs.CoreV1().Pods(m.ns).Get(ctx, c.Pod, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return "El pod " + c.Pod + " ya no existe."
+		return "Pod " + c.Pod + " no longer exists."
 	}
 	if err != nil {
 		return ""
 	}
 	st := ephemeralStatus(p, c.Container)
 	if st == nil || st.State.Terminated != nil {
-		msg := "El agente de captura terminó."
+		msg := "The capture agent exited."
 		if st != nil && st.State.Terminated.Message != "" {
 			msg += " " + strings.TrimSpace(st.State.Terminated.Message)
 		}
@@ -226,12 +226,12 @@ func (m *Manager) stopAgent(ctx context.Context, control, token string) error {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("respuesta %d", resp.StatusCode)
+		return fmt.Errorf("response %d", resp.StatusCode)
 	}
 	return nil
 }
 
-// waitFor llama a cond hasta que devuelva true, un error, o se acabe el tiempo.
+// waitFor calls cond until it returns true, an error, or time runs out.
 func (m *Manager) waitFor(ctx context.Context, cond func() (bool, error)) error {
 	for {
 		ok, err := cond()
@@ -244,9 +244,9 @@ func (m *Manager) waitFor(ctx context.Context, cond func() (bool, error)) error 
 		select {
 		case <-ctx.Done():
 			if ctx.Err() == context.DeadlineExceeded {
-				return fmt.Errorf("se agotó el tiempo de espera")
+				return fmt.Errorf("timed out")
 			}
-			return fmt.Errorf("cancelado")
+			return fmt.Errorf("cancelled")
 		case <-time.After(m.pollInterval):
 		}
 	}

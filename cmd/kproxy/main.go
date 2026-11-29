@@ -1,4 +1,4 @@
-// Kproxy es un control plane que captura el tráfico HTTP de pods de Kubernetes con mitmproxy.
+// Kproxy is a control plane that captures HTTP traffic from Kubernetes pods with mitmproxy.
 package main
 
 import (
@@ -27,17 +27,17 @@ func main() {
 
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
-		// Fuera del clúster (desarrollo): usar el kubeconfig local.
+		// Outside the cluster (development): use the local kubeconfig.
 		restCfg, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 			clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{}).ClientConfig()
 		if err != nil {
-			slog.Error("no hay configuración de Kubernetes", "err", err)
+			slog.Error("no Kubernetes configuration found", "err", err)
 			os.Exit(1)
 		}
 	}
 	cs, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
-		slog.Error("creando el cliente de Kubernetes", "err", err)
+		slog.Error("creating Kubernetes client", "err", err)
 		os.Exit(1)
 	}
 
@@ -47,7 +47,7 @@ func main() {
 	store := capture.NewConfigMapStore(cs, cfg.Namespace, "kproxy-state")
 	mgr := capture.NewManager(cs, cfg, store)
 	if err := mgr.Load(ctx); err != nil {
-		slog.Error("cargando el estado", "err", err)
+		slog.Error("loading state", "err", err)
 		os.Exit(1)
 	}
 	go mgr.Run(ctx)
@@ -59,9 +59,9 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	slog.Info("kproxy escuchando", "addr", cfg.Listen, "namespace", cfg.Namespace, "mitmImage", cfg.MitmImage)
+	slog.Info("kproxy listening", "addr", cfg.Listen, "namespace", cfg.Namespace, "mitmImage", cfg.MitmImage)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("servidor HTTP", "err", err)
+		slog.Error("HTTP server", "err", err)
 		os.Exit(1)
 	}
 }

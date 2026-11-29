@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""kproxy-agent: arranca mitmweb y, en modo transparente, redirige el tráfico con iptables.
+"""kproxy-agent: starts mitmweb and, in transparent mode, redirects traffic with iptables.
 
-Se ejecuta de dos formas:
+It runs in one of two ways:
 
-* transparent: como contenedor efímero dentro del pod observado. Comparte la red
-  del pod, instala reglas iptables (necesita NET_ADMIN) que envían el tráfico
-  entrante del puerto indicado y el saliente de los puertos indicados a mitmproxy.
-* reverse: como pod independiente (modo Service). mitmproxy hace de reverse proxy
-  hacia el Service "sombra" que apunta a los pods originales. No necesita permisos.
+* transparent: as an ephemeral container inside the watched pod. It shares the
+  pod's network and installs iptables rules (needs NET_ADMIN) that send inbound
+  traffic on the given port and outbound traffic to the given ports to mitmproxy.
+* reverse: as a standalone pod (Service mode). mitmproxy acts as a reverse proxy
+  to the "shadow" Service that points at the original pods. No special permissions.
 
-Además expone un pequeño puerto de control:
-  GET  /healthz  -> 200 cuando mitmweb está escuchando
-  POST /stop     -> quita las reglas, para mitmweb y termina (cabecera X-Kproxy-Token)
+It also exposes a small control port:
+  GET  /healthz  -> 200 once mitmweb is listening
+  POST /stop     -> removes the rules, stops mitmweb and exits (X-Kproxy-Token header)
 """
 
 import os
@@ -86,7 +86,7 @@ def setup_rules():
     ipt("-N", CHAIN_OUT)
     for p in INBOUND_PORTS:
         ipt("-A", CHAIN_IN, "-p", "tcp", "--dport", p, "-j", "REDIRECT", "--to-ports", str(PROXY_PORT))
-    # Nunca redirigir el tráfico del propio mitmproxy ni el local.
+    # Never redirect mitmproxy's own traffic or local traffic.
     ipt("-A", CHAIN_OUT, "-m", "owner", "--uid-owner", str(MITM_UID), "-j", "RETURN")
     ipt("-A", CHAIN_OUT, "-o", "lo", "-j", "RETURN")
     ipt("-A", CHAIN_OUT, "-d", "127.0.0.0/8", "-j", "RETURN")
@@ -94,7 +94,7 @@ def setup_rules():
         ipt("-A", CHAIN_OUT, "-p", "tcp", "--dport", p, "-j", "REDIRECT", "--to-ports", str(PROXY_PORT))
     ipt("-I", "PREROUTING", "1", "-j", CHAIN_IN)
     ipt("-I", "OUTPUT", "1", "-j", CHAIN_OUT)
-    log(f"iptables: entrante {INBOUND_PORTS or '-'} saliente {OUTBOUND_PORTS or '-'} -> :{PROXY_PORT}")
+    log(f"iptables: inbound {INBOUND_PORTS or '-'} outbound {OUTBOUND_PORTS or '-'} -> :{PROXY_PORT}")
 
 
 def mitm_command():
@@ -112,7 +112,7 @@ def mitm_command():
         "--showhost",
     ]
     if any(m.startswith("reverse:tcp://") for m in modes):
-        # Los puertos que no se capturan pasan como TCP; no los mostramos en mitmweb.
+        # Ports that are not captured pass through as TCP; hide them in mitmweb.
         cmd += ["--set", "view_filter=!~tcp"]
     return cmd
 
@@ -138,11 +138,11 @@ def shutdown(code=0, reason=""):
         if stopping:
             return
         stopping = True
-    log(f"parando ({reason})")
+    log(f"stopping ({reason})")
     try:
         cleanup_rules()
     except Exception as e:  # noqa: BLE001
-        log(f"error quitando reglas: {e}")
+        log(f"error removing rules: {e}")
     if mitm and mitm.poll() is None:
         mitm.terminate()
         try:
@@ -183,7 +183,7 @@ class Control(BaseHTTPRequestHandler):
             self.reply(403, "forbidden")
             return
         self.reply(200, "stopping")
-        threading.Thread(target=shutdown, args=(0, "stop solicitado"), daemon=True).start()
+        threading.Thread(target=shutdown, args=(0, "stop requested"), daemon=True).start()
 
 
 def main():
@@ -196,18 +196,18 @@ def main():
         try:
             setup_rules()
         except Exception as e:  # noqa: BLE001
-            msg = f"no se pudieron instalar las reglas iptables (¿falta NET_ADMIN?): {e}"
+            msg = f"could not install iptables rules (missing NET_ADMIN?): {e}"
             log(msg)
             termination_message(msg)
             cleanup_rules_quiet()
             sys.exit(2)
     elif not REVERSE_MODES:
-        termination_message("KPROXY_REVERSE_MODES vacío")
+        termination_message("KPROXY_REVERSE_MODES is empty")
         sys.exit(2)
 
     env = dict(os.environ, HOME=CONFDIR)
     cmd = mitm_command()
-    log("ejecutando: " + " ".join(cmd))
+    log("running: " + " ".join(cmd))
     mitm = subprocess.Popen(cmd, env=env, preexec_fn=drop_privileges)
 
     signal.signal(signal.SIGTERM, lambda *_: shutdown(0, "SIGTERM"))
@@ -218,8 +218,8 @@ def main():
 
     code = mitm.wait()
     if not stopping:
-        # Si mitmproxy muere, quitamos las reglas para no cortar el tráfico del pod.
-        shutdown(1, f"mitmweb terminó inesperadamente (código {code})")
+        # If mitmproxy dies, remove the rules so the pod's traffic is not cut off.
+        shutdown(1, f"mitmweb exited unexpectedly (code {code})")
     while True:
         time.sleep(1)
 

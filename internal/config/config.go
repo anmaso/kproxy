@@ -1,4 +1,4 @@
-// Package config lee la configuración de Kproxy desde variables de entorno.
+// Package config reads Kproxy's configuration from environment variables.
 package config
 
 import (
@@ -7,29 +7,29 @@ import (
 	"strings"
 )
 
-// Config es la configuración del control plane.
+// Config is the control plane configuration.
 type Config struct {
-	// Listen es la dirección HTTP donde escucha Kproxy (UI, API y proxy a mitmweb).
+	// Listen is the HTTP address Kproxy listens on (UI, API and proxy to mitmweb).
 	Listen string
-	// Namespace es el único namespace que Kproxy observa y modifica.
+	// Namespace is the only namespace Kproxy watches and modifies.
 	Namespace string
-	// MitmImage es la imagen del agente (mitmproxy + iptables + kproxy-agent).
+	// MitmImage is the agent image (mitmproxy + iptables + kproxy-agent).
 	MitmImage string
-	// ProxyPort, WebPort y ControlPort son los puertos del agente dentro del pod.
+	// ProxyPort, WebPort and ControlPort are the agent ports inside the pod.
 	ProxyPort   int32
 	WebPort     int32
 	ControlPort int32
-	// ReversePortBase es el primer puerto de escucha del pod de mitmproxy en modo Service.
+	// ReversePortBase is the first listen port of the mitmproxy pod in Service mode.
 	ReversePortBase int32
-	// MitmUID es el uid con el que corre mitmproxy (se excluye de la redirección saliente).
+	// MitmUID is the uid mitmproxy runs as (excluded from outbound redirection).
 	MitmUID int64
-	// Password, si no está vacío, protege la UI con autenticación básica.
+	// Password, if not empty, protects the UI with basic authentication.
 	Password string
-	// DefaultOutboundPorts son los puertos salientes que se capturan por defecto.
+	// DefaultOutboundPorts are the outbound ports captured by default.
 	DefaultOutboundPorts []int32
 }
 
-// FromEnv construye la configuración a partir del entorno.
+// FromEnv builds the configuration from the environment.
 func FromEnv() Config {
 	return Config{
 		Listen:               env("KPROXY_LISTEN", ":8080"),
@@ -45,7 +45,7 @@ func FromEnv() Config {
 	}
 }
 
-// ParsePorts convierte "80, 8080" en []int32{80, 8080}, ignorando valores inválidos.
+// ParsePorts turns "80, 8080" into []int32{80, 8080}, ignoring invalid values.
 func ParsePorts(s string) []int32 {
 	var out []int32
 	for _, p := range strings.Split(s, ",") {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -54,10 +54,10 @@
   </header>
 
   <section class="card">
-    <h2>Nueva captura</h2>
+    <h2>New capture</h2>
     <div class="grid">
       <div>
-        <label>Tipo de objetivo</label>
+        <label>Target type</label>
         <div class="seg" id="kind">
           <button data-v="deployment" class="on">Deployment</button>
           <button data-v="service">Service</button>
@@ -65,7 +65,7 @@
         </div>
       </div>
       <div>
-        <label for="name">Nombre</label>
+        <label for="name">Name</label>
         <select id="name"></select>
       </div>
       <div id="podWrap">
@@ -73,42 +73,42 @@
         <select id="pod"></select>
       </div>
       <div>
-        <label for="port">Puerto</label>
+        <label for="port">Port</label>
         <input id="port" type="number" min="1" max="65535" list="ports" placeholder="8080">
         <datalist id="ports"></datalist>
       </div>
     </div>
     <div class="grid" style="margin-top:14px">
       <div>
-        <label for="mode">Modo</label>
+        <label for="mode">Mode</label>
         <select id="mode">
-          <option value="auto">Automático (recomendado)</option>
-          <option value="ephemeral">Contenedor efímero (entrante y saliente)</option>
-          <option value="service">Service (solo entrante, sin permisos especiales)</option>
+          <option value="auto">Automatic (recommended)</option>
+          <option value="ephemeral">Ephemeral container (inbound and outbound)</option>
+          <option value="service">Service (inbound only, no special permissions)</option>
         </select>
         <div class="hint" id="modeHint"></div>
       </div>
       <div id="outWrap">
-        <label for="outbound">Puertos salientes a capturar</label>
+        <label for="outbound">Outbound ports to capture</label>
         <input id="outbound" value="80" placeholder="80, 8080">
-        <div class="hint">Peticiones HTTP que el pod hace a otros servicios. Vacío para no capturar el saliente.</div>
+        <div class="hint">HTTP requests the pod makes to other services. Leave empty to skip outbound traffic.</div>
       </div>
     </div>
     <div class="actions">
-      <button class="btn" id="go">Capturar</button>
+      <button class="btn" id="go">Capture</button>
       <span class="err" id="err"></span>
     </div>
   </section>
 
   <section class="card">
-    <h2>Capturas</h2>
+    <h2>Captures</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Objetivo</th><th>Modo</th><th>Estado</th><th></th></tr></thead>
+        <thead><tr><th>Target</th><th>Mode</th><th>Status</th><th></th></tr></thead>
         <tbody id="caps"></tbody>
       </table>
     </div>
-    <div class="empty" id="noCaps">Todavía no hay capturas.</div>
+    <div class="empty" id="noCaps">No captures yet.</div>
   </section>
 </main>
 
@@ -118,9 +118,9 @@ let targets = { pods: [], deployments: [], services: [] };
 let kind = "deployment";
 
 const modeHints = {
-  auto: "Intenta el contenedor efímero y, si el clúster no permite NET_ADMIN, redirige el Service.",
-  ephemeral: "Añade un contenedor con mitmproxy al pod sin reiniciarlo. Necesita NET_ADMIN. El contenedor queda terminado en el pod al parar.",
-  service: "Apunta el Service a un pod de mitmproxy que reenvía a los pods originales. Al parar, el Service vuelve a su estado.",
+  auto: "Tries the ephemeral container and, if the cluster does not allow NET_ADMIN, redirects the Service.",
+  ephemeral: "Adds a mitmproxy container to the pod without restarting it. Needs NET_ADMIN. The container stays terminated in the pod after stopping.",
+  service: "Points the Service at a mitmproxy pod that forwards to the original pods. When stopped, the Service is restored.",
 };
 
 async function api(path, opts = {}) {
@@ -143,7 +143,7 @@ function refreshNames() {
   const sel = $("name"), prev = sel.value;
   sel.innerHTML = "";
   const list = kind === "pod" ? targets.pods : kind === "service" ? targets.services : targets.deployments;
-  if (!list.length) sel.appendChild(option("", "(no hay ninguno en el namespace)"));
+  if (!list.length) sel.appendChild(option("", "(none in this namespace)"));
   for (const t of list) sel.appendChild(option(t.name));
   if (list.some((t) => t.name === prev)) sel.value = prev;
   $("podWrap").style.display = kind === "pod" ? "none" : "";
@@ -156,10 +156,10 @@ function refreshPods() {
   let pods = [];
   if (kind === "deployment") pods = (targets.deployments.find((d) => d.name === name) || {}).pods || [];
   if (kind === "service") pods = (targets.services.find((s) => s.name === name) || {}).pods || [];
-  sel.appendChild(option("", "Cualquiera listo"));
+  sel.appendChild(option("", "Any ready pod"));
   for (const p of pods) {
     const info = podByName(p);
-    sel.appendChild(option(p, p + (info && !info.ready ? " (no listo)" : "")));
+    sel.appendChild(option(p, p + (info && !info.ready ? " (not ready)" : "")));
   }
   refreshPorts();
 }
@@ -171,7 +171,7 @@ function refreshPorts() {
   const name = $("name").value;
   if (kind === "service") {
     const s = targets.services.find((x) => x.name === name);
-    for (const p of (s ? s.ports : [])) seen.set(p.port, `${p.name || "puerto"} → ${p.targetPort}`);
+    for (const p of (s ? s.ports : [])) seen.set(p.port, `${p.name || "port"} → ${p.targetPort}`);
   } else {
     let pods = [];
     if (kind === "pod") pods = [name];
@@ -195,12 +195,12 @@ async function loadTargets() {
     $("ns").textContent = "namespace " + targets.namespace;
     refreshNames();
   } catch (e) {
-    $("err").textContent = "No se pudieron leer los objetivos: " + e.message;
+    $("err").textContent = "Could not load targets: " + e.message;
   }
 }
 
-const statusText = { starting: "Arrancando…", running: "Capturando", stopping: "Parando…", failed: "Error", stopped: "Parada" };
-const modeText = { ephemeral: "Contenedor efímero", service: "Service", auto: "Automático" };
+const statusText = { starting: "Starting…", running: "Capturing", stopping: "Stopping…", failed: "Error", stopped: "Stopped" };
+const modeText = { ephemeral: "Ephemeral container", service: "Service", auto: "Automatic" };
 
 function td(content) {
   const el = document.createElement("td");
@@ -220,7 +220,7 @@ async function loadCaptures() {
     const where = c.mode === "service" ? `service ${c.service}:${c.servicePort}` : `pod ${c.pod}:${c.podPort}`;
     target.innerHTML = `<b></b><div class="msg"></div>`;
     target.querySelector("b").textContent = `${c.kind}/${c.name}`;
-    target.querySelector(".msg").textContent = where + (c.mode === "ephemeral" && c.outboundPorts && c.outboundPorts.length ? ` · saliente ${c.outboundPorts.join(", ")}` : "");
+    target.querySelector(".msg").textContent = where + (c.mode === "ephemeral" && c.outboundPorts && c.outboundPorts.length ? ` · outbound ${c.outboundPorts.join(", ")}` : "");
     tr.appendChild(td(target));
     tr.appendChild(td(modeText[c.mode] || c.mode));
     const st = document.createElement("div");
@@ -232,14 +232,14 @@ async function loadCaptures() {
     actions.className = "row-actions";
     if (c.webUrl) {
       const a = document.createElement("a");
-      a.className = "btn"; a.href = c.webUrl; a.textContent = "Ver tráfico";
+      a.className = "btn"; a.href = c.webUrl; a.textContent = "View traffic";
       actions.appendChild(a);
     }
     const stop = document.createElement("button");
     stop.className = "btn ghost";
-    stop.textContent = c.status === "running" || c.status === "starting" ? "Parar" : "Quitar";
+    stop.textContent = c.status === "running" || c.status === "starting" ? "Stop" : "Remove";
     stop.onclick = async () => {
-      stop.disabled = true; stop.textContent = "Parando…";
+      stop.disabled = true; stop.textContent = "Stopping…";
       try { await api("captures/" + c.id, { method: "DELETE" }); } catch (e) { alertError(e); }
       loadCaptures();
     };
@@ -271,8 +271,8 @@ $("go").addEventListener("click", async () => {
     port: parseInt($("port").value, 10), mode: $("mode").value,
     outboundPorts: $("outbound").value.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0),
   };
-  if (!req.name) return alertError(new Error("Elige un objetivo."));
-  if (!req.port) return alertError(new Error("Indica el puerto."));
+  if (!req.name) return alertError(new Error("Choose a target."));
+  if (!req.port) return alertError(new Error("Enter the port."));
   $("go").disabled = true;
   try { await api("captures", { method: "POST", body: JSON.stringify(req) }); await loadCaptures(); }
   catch (e) { alertError(e); }

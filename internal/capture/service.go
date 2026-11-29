@@ -15,7 +15,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// originalService es lo que Kproxy cambia del Service y guarda en una anotación para restaurarlo.
+// originalService is what Kproxy changes in the Service, saved in an annotation to restore it.
 type originalService struct {
 	Capture  string               `json:"capture"`
 	Selector map[string]string    `json:"selector"`
@@ -36,10 +36,10 @@ func decodeOriginal(raw string) (*originalService, error) {
 func shadowName(id string) string  { return "kproxy-" + id + "-orig" }
 func mitmPodName(id string) string { return "kproxy-" + id + "-mitm" }
 
-// reverseModes devuelve un modo de mitmproxy por cada puerto del Service.
+// reverseModes returns one mitmproxy mode per Service port.
 //
-// El puerto elegido se captura como HTTP; el resto se reenvía como TCP sin inspeccionar,
-// para que el Service siga funcionando entero mientras apunta a mitmproxy.
+// The chosen port is captured as HTTP; the rest are forwarded as raw TCP,
+// so the whole Service keeps working while it points at mitmproxy.
 func (m *Manager) reverseModes(ns, shadow string, ports []corev1.ServicePort, captured int32) []string {
 	var modes []string
 	for i, p := range ports {
@@ -63,7 +63,7 @@ func joinModes(modes []string) string {
 	return out
 }
 
-// mitmPod construye el pod de mitmproxy en modo reverse proxy. Cumple Pod Security "restricted".
+// mitmPod builds the mitmproxy pod in reverse proxy mode. It complies with Pod Security "restricted".
 func (m *Manager) mitmPod(c *Capture, modes []string, ports []corev1.ServicePort) *corev1.Pod {
 	var cports []corev1.ContainerPort
 	for i, p := range ports {
@@ -106,33 +106,33 @@ func (m *Manager) mitmPod(c *Capture, modes []string, ports []corev1.ServicePort
 	}
 }
 
-// startService crea el Service sombra y el pod de mitmproxy, y después redirige el Service.
+// startService creates the shadow Service and the mitmproxy pod, then redirects the Service.
 func (m *Manager) startService(ctx context.Context, id string) error {
 	c, _ := m.Get(id)
 	svcs := m.cs.CoreV1().Services(m.ns)
 	svc, err := svcs.Get(ctx, c.Service, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("leyendo el service: %w", err)
+		return fmt.Errorf("reading service: %w", err)
 	}
 	if svc.Annotations[AnnotationOriginal] != "" {
-		return fmt.Errorf("el service %s ya está redirigido por Kproxy", svc.Name)
+		return fmt.Errorf("service %s is already redirected by Kproxy", svc.Name)
 	}
 	if len(svc.Spec.Selector) == 0 {
-		return fmt.Errorf("el service %s no tiene selector", svc.Name)
+		return fmt.Errorf("service %s has no selector", svc.Name)
 	}
 	if svc.Spec.ClusterIP == corev1.ClusterIPNone {
-		return fmt.Errorf("el service %s es headless; el modo Service no lo admite", svc.Name)
+		return fmt.Errorf("service %s is headless; Service mode does not support it", svc.Name)
 	}
 	for _, p := range svc.Spec.Ports {
 		if p.Protocol != "" && p.Protocol != corev1.ProtocolTCP {
-			return fmt.Errorf("el service %s tiene puertos %s; el modo Service solo admite TCP", svc.Name, p.Protocol)
+			return fmt.Errorf("service %s has %s ports; Service mode only supports TCP", svc.Name, p.Protocol)
 		}
 	}
 
 	c.ShadowService, c.MitmPod = shadowName(id), mitmPodName(id)
 	m.update(id, func(x *Capture) { x.ShadowService, x.MitmPod = c.ShadowService, c.MitmPod })
 
-	// 1. Service sombra con el selector original, para que mitmproxy llegue a los pods de verdad.
+	// 1. Shadow Service with the original selector, so mitmproxy can reach the real pods.
 	shadow := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   c.ShadowService,
@@ -144,14 +144,14 @@ func (m *Manager) startService(ctx context.Context, id string) error {
 		shadow.Spec.Ports = append(shadow.Spec.Ports, corev1.ServicePort{Name: p.Name, Port: p.Port, TargetPort: p.TargetPort, Protocol: p.Protocol})
 	}
 	if _, err := svcs.Create(ctx, shadow, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("creando el service sombra: %w", err)
+		return fmt.Errorf("creating shadow service: %w", err)
 	}
 
-	// 2. Pod de mitmproxy.
+	// 2. mitmproxy pod.
 	modes := m.reverseModes(m.ns, c.ShadowService, svc.Spec.Ports, c.ServicePort)
 	pods := m.cs.CoreV1().Pods(m.ns)
 	if _, err := pods.Create(ctx, m.mitmPod(&c, modes, svc.Spec.Ports), metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("creando el pod de mitmproxy: %w", err)
+		return fmt.Errorf("creating mitmproxy pod: %w", err)
 	}
 	var podIP string
 	err = m.waitFor(ctx, func() (bool, error) {
@@ -161,14 +161,14 @@ func (m *Manager) startService(ctx context.Context, id string) error {
 		}
 		for _, cs := range p.Status.ContainerStatuses {
 			if w := cs.State.Waiting; w != nil && (w.Reason == "ErrImagePull" || w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName") {
-				return false, fmt.Errorf("no se pudo descargar la imagen %s: %s", m.cfg.MitmImage, w.Reason)
+				return false, fmt.Errorf("could not pull image %s: %s", m.cfg.MitmImage, w.Reason)
 			}
 			if cs.LastTerminationState.Terminated != nil || cs.State.Terminated != nil {
-				return false, fmt.Errorf("el pod de mitmproxy terminó con error")
+				return false, fmt.Errorf("the mitmproxy pod exited with an error")
 			}
 		}
 		if p.Status.Phase == corev1.PodFailed {
-			return false, fmt.Errorf("el pod de mitmproxy falló")
+			return false, fmt.Errorf("the mitmproxy pod failed")
 		}
 		podIP = p.Status.PodIP
 		return podReady(p) && podIP != "", nil
@@ -177,14 +177,14 @@ func (m *Manager) startService(ctx context.Context, id string) error {
 		return err
 	}
 
-	// 3. Redirigir el Service al pod de mitmproxy, guardando su estado original.
+	// 3. Point the Service at the mitmproxy pod, saving its original state.
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		s, err := svcs.Get(ctx, c.Service, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
 		if s.Annotations[AnnotationOriginal] != "" {
-			return fmt.Errorf("el service %s ya está redirigido por Kproxy", s.Name)
+			return fmt.Errorf("service %s is already redirected by Kproxy", s.Name)
 		}
 		orig, _ := json.Marshal(originalService{Capture: id, Selector: s.Spec.Selector, Ports: s.Spec.Ports})
 		if s.Annotations == nil {
@@ -199,7 +199,7 @@ func (m *Manager) startService(ctx context.Context, id string) error {
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("redirigiendo el service: %w", err)
+		return fmt.Errorf("redirecting service: %w", err)
 	}
 	m.update(id, func(x *Capture) {
 		x.WebAddr = net.JoinHostPort(podIP, strconv.Itoa(int(m.cfg.WebPort)))
@@ -208,7 +208,7 @@ func (m *Manager) startService(ctx context.Context, id string) error {
 	return nil
 }
 
-// restoreService devuelve el Service a su estado original si Kproxy lo había redirigido.
+// restoreService returns the Service to its original state if Kproxy had redirected it.
 func (m *Manager) restoreService(ctx context.Context, name, captureID string) error {
 	svcs := m.cs.CoreV1().Services(m.ns)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -221,13 +221,13 @@ func (m *Manager) restoreService(ctx context.Context, name, captureID string) er
 		}
 		orig, err := decodeOriginal(s.Annotations[AnnotationOriginal])
 		if err != nil {
-			return fmt.Errorf("anotación %s ilegible: %w", AnnotationOriginal, err)
+			return fmt.Errorf("unreadable %s annotation: %w", AnnotationOriginal, err)
 		}
 		if orig == nil || (captureID != "" && orig.Capture != captureID) {
 			return nil
 		}
 		s.Spec.Selector = orig.Selector
-		// Conservar lo que el API server asigna (p. ej. nodePort) y restaurar solo targetPort.
+		// Keep what the API server assigns (e.g. nodePort) and restore only targetPort.
 		for i := range s.Spec.Ports {
 			if i < len(orig.Ports) {
 				s.Spec.Ports[i].TargetPort = orig.Ports[i].TargetPort
@@ -239,30 +239,30 @@ func (m *Manager) restoreService(ctx context.Context, name, captureID string) er
 	})
 }
 
-// teardownService restaura el Service y borra el pod de mitmproxy y el Service sombra.
+// teardownService restores the Service and deletes the mitmproxy pod and the shadow Service.
 func (m *Manager) teardownService(ctx context.Context, c *Capture) error {
 	if c.Service != "" {
 		if err := m.restoreService(ctx, c.Service, c.ID); err != nil {
-			return fmt.Errorf("restaurando el service %s: %w", c.Service, err)
+			return fmt.Errorf("restoring service %s: %w", c.Service, err)
 		}
 	}
 	if c.MitmPod != "" {
 		err := m.cs.CoreV1().Pods(m.ns).Delete(ctx, c.MitmPod, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)})
 		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("borrando el pod de mitmproxy: %w", err)
+			return fmt.Errorf("deleting mitmproxy pod: %w", err)
 		}
 	}
 	if c.ShadowService != "" {
 		err := m.cs.CoreV1().Services(m.ns).Delete(ctx, c.ShadowService, metav1.DeleteOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("borrando el service sombra: %w", err)
+			return fmt.Errorf("deleting shadow service: %w", err)
 		}
 	}
 	return nil
 }
 
-// checkService comprueba que el pod de mitmproxy sigue vivo. Si no, restaura el Service
-// enseguida para no dejarlo apuntando a nada.
+// checkService checks that the mitmproxy pod is still alive. If not, it restores the Service
+// right away so it is not left pointing at nothing.
 func (m *Manager) checkService(ctx context.Context, c *Capture) string {
 	p, err := m.cs.CoreV1().Pods(m.ns).Get(ctx, c.MitmPod, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
@@ -272,16 +272,16 @@ func (m *Manager) checkService(ctx context.Context, c *Capture) string {
 		return ""
 	}
 	if err := m.teardownService(ctx, c); err != nil {
-		return "El pod de mitmproxy desapareció y no se pudo restaurar el service: " + err.Error()
+		return "The mitmproxy pod disappeared and the service could not be restored: " + err.Error()
 	}
-	return "El pod de mitmproxy desapareció; el service " + c.Service + " se restauró."
+	return "The mitmproxy pod disappeared; service " + c.Service + " was restored."
 }
 
-// restoreOrphanServices restaura los Services redirigidos por capturas que Kproxy ya no conoce.
+// restoreOrphanServices restores Services redirected by captures Kproxy no longer knows about.
 func (m *Manager) restoreOrphanServices(ctx context.Context) {
 	list, err := m.cs.CoreV1().Services(m.ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		m.log.Warn("no se pudieron revisar los services", "err", err)
+		m.log.Warn("could not check services", "err", err)
 		return
 	}
 	for _, s := range list.Items {
@@ -292,10 +292,10 @@ func (m *Manager) restoreOrphanServices(ctx context.Context) {
 		if c, ok := m.Get(orig.Capture); ok && c.Status.Active() {
 			continue
 		}
-		m.log.Warn("service redirigido sin captura activa, restaurando", "service", s.Name)
+		m.log.Warn("redirected service without an active capture, restoring", "service", s.Name)
 		cp := Capture{ID: orig.Capture, Mode: ModeService, Service: s.Name, MitmPod: mitmPodName(orig.Capture), ShadowService: shadowName(orig.Capture)}
 		if err := m.teardownService(ctx, &cp); err != nil {
-			m.log.Error("restaurando service", "service", s.Name, "err", err)
+			m.log.Error("restoring service", "service", s.Name, "err", err)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-# Imagen del control plane de Kproxy.
+# Kproxy control plane image.
 FROM golang:1.24 AS build
 WORKDIR /src
 COPY go.mod go.sum ./

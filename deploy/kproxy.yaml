@@ -1,5 +1,5 @@
-# Kproxy: control plane para capturar el tráfico HTTP de pods con mitmproxy.
-# Todos los permisos son de un solo namespace (Role, no ClusterRole).
+# Kproxy: control plane that captures HTTP traffic from pods with mitmproxy.
+# All permissions are scoped to a single namespace (Role, not ClusterRole).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -14,25 +14,25 @@ metadata:
   labels:
     app.kubernetes.io/name: kproxy
 rules:
-  # Elegir objetivos.
+  # Choosing targets.
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, list, watch]
-  # Modo contenedor efímero.
+  # Ephemeral container mode.
   - apiGroups: [""]
     resources: [pods/ephemeralcontainers]
     verbs: [get, update, patch]
-  # Modo Service: pod de mitmproxy, Service sombra y redirección del Service.
+  # Service mode: mitmproxy pod, shadow Service and Service redirection.
   - apiGroups: [""]
     resources: [pods]
     verbs: [create, delete]
   - apiGroups: [""]
     resources: [services]
     verbs: [get, list, watch, create, update, patch, delete]
-  # Estado de las capturas.
+  # Capture state.
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, create, update]
@@ -58,7 +58,7 @@ metadata:
   labels:
     app.kubernetes.io/name: kproxy
 spec:
-  replicas: 1 # el estado vive en un ConfigMap y no admite varias réplicas
+  replicas: 1 # state lives in a ConfigMap; multiple replicas are not supported
   strategy:
     type: Recreate
   selector:
@@ -88,7 +88,7 @@ spec:
                   fieldPath: metadata.namespace
             - name: KPROXY_MITM_IMAGE
               value: ghcr.io/anmaso/kproxy-mitm:latest
-            # Descomenta para pedir usuario y contraseña en la UI.
+            # Uncomment to require a username and password for the UI.
             # - name: KPROXY_PASSWORD
             #   valueFrom:
             #     secretKeyRef:

@@ -1,21 +1,21 @@
-// Package capture gestiona el ciclo de vida de las capturas de tráfico.
+// Package capture manages the lifecycle of traffic captures.
 package capture
 
 import "time"
 
-// Mode es la forma en que se intercepta el tráfico.
+// Mode is how traffic is intercepted.
 type Mode string
 
 const (
-	// ModeAuto intenta el contenedor efímero y, si falla, usa el modo Service.
+	// ModeAuto tries the ephemeral container and falls back to Service mode if it fails.
 	ModeAuto Mode = "auto"
-	// ModeEphemeral inyecta un contenedor efímero con mitmproxy e iptables en el pod.
+	// ModeEphemeral injects an ephemeral container with mitmproxy and iptables into the pod.
 	ModeEphemeral Mode = "ephemeral"
-	// ModeService redirige un Service a un pod de mitmproxy en modo reverse proxy.
+	// ModeService points a Service at a mitmproxy pod running as a reverse proxy.
 	ModeService Mode = "service"
 )
 
-// Status es el estado de una captura.
+// Status is the state of a capture.
 type Status string
 
 const (
@@ -26,12 +26,12 @@ const (
 	StatusStopped  Status = "stopped"
 )
 
-// Active indica si la captura ocupa todavía su objetivo.
+// Active reports whether the capture still holds its target.
 func (s Status) Active() bool {
 	return s == StatusStarting || s == StatusRunning || s == StatusStopping
 }
 
-// Kind es el tipo de objetivo elegido por el usuario.
+// Kind is the type of target chosen by the user.
 type Kind string
 
 const (
@@ -40,7 +40,7 @@ const (
 	KindService    Kind = "service"
 )
 
-// CreateRequest es lo que pide la UI al crear una captura.
+// CreateRequest is what the UI sends to create a capture.
 type CreateRequest struct {
 	Kind          Kind    `json:"kind"`
 	Name          string  `json:"name"`
@@ -50,7 +50,7 @@ type CreateRequest struct {
 	OutboundPorts []int32 `json:"outboundPorts,omitempty"`
 }
 
-// Capture es una captura y todo lo necesario para pararla, también tras reiniciar Kproxy.
+// Capture is a capture plus everything needed to stop it, even after Kproxy restarts.
 type Capture struct {
 	ID            string `json:"id"`
 	RequestedMode Mode   `json:"requestedMode"`
@@ -58,23 +58,23 @@ type Capture struct {
 	Kind          Kind   `json:"kind"`
 	Name          string `json:"name"`
 
-	// Pod observado y puerto del contenedor (modo efímero).
+	// Watched pod and container port (ephemeral mode).
 	Pod     string `json:"pod,omitempty"`
 	PodPort int32  `json:"podPort,omitempty"`
-	// Service y puerto del Service (modo Service, y alternativa en modo auto).
+	// Service and Service port (Service mode, and the fallback in auto mode).
 	Service     string `json:"service,omitempty"`
 	ServicePort int32  `json:"servicePort,omitempty"`
 
 	OutboundPorts []int32 `json:"outboundPorts,omitempty"`
 
-	// Recursos creados.
+	// Resources created.
 	Container     string `json:"container,omitempty"`
 	MitmPod       string `json:"mitmPod,omitempty"`
 	ShadowService string `json:"shadowService,omitempty"`
 
-	// WebAddr es host:puerto de mitmweb cuando la captura está en marcha.
+	// WebAddr is mitmweb's host:port while the capture is running.
 	WebAddr string `json:"webAddr,omitempty"`
-	// ControlAddr es host:puerto del puerto de control del agente.
+	// ControlAddr is the host:port of the agent's control port.
 	ControlAddr string `json:"controlAddr,omitempty"`
 	Token       string `json:"token"`
 
@@ -83,7 +83,7 @@ type Capture struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// View es la versión pública de una captura (sin secretos) que devuelve la API.
+// View is the public form of a capture (no secrets) returned by the API.
 type View struct {
 	ID            string    `json:"id"`
 	RequestedMode Mode      `json:"requestedMode"`
@@ -101,7 +101,7 @@ type View struct {
 	WebURL        string    `json:"webUrl,omitempty"`
 }
 
-// View devuelve la vista pública de la captura.
+// View returns the public view of the capture.
 func (c *Capture) View() View {
 	v := View{
 		ID: c.ID, RequestedMode: c.RequestedMode, Mode: c.Mode, Kind: c.Kind, Name: c.Name,
@@ -114,7 +114,7 @@ func (c *Capture) View() View {
 	return v
 }
 
-// Label y anotaciones que Kproxy pone en los recursos que gestiona.
+// Labels and annotations Kproxy sets on the resources it manages.
 const (
 	LabelManagedBy     = "app.kubernetes.io/managed-by"
 	ManagedByValue     = "kproxy"

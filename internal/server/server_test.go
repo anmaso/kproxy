@@ -60,11 +60,11 @@ func TestProxyRewritesHostAndInjectsBanner(t *testing.T) {
 		t.Fatalf("Host=%q Origin=%q", gotHost, gotOrigin)
 	}
 	if !strings.Contains(string(body), "kproxy-bar") || !strings.HasSuffix(string(body), "</body></html>") {
-		t.Fatalf("sin barra de Kproxy: %s", body)
+		t.Fatalf("no Kproxy bar: %s", body)
 	}
 }
 
-// La barra cambia según la captura, así que la página principal no se puede cachear.
+// The bar depends on the capture, so the main page must not be cached.
 func TestIndexWithBannerIsNotCached(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Etag", `"v1"`)
@@ -114,13 +114,13 @@ func TestBasicAuth(t *testing.T) {
 	defer ts.Close()
 	resp, _ := http.Get(ts.URL + "/_kproxy/")
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("sin credenciales: %d", resp.StatusCode)
+		t.Fatalf("without credentials: %d", resp.StatusCode)
 	}
 	req, _ := http.NewRequest("GET", ts.URL+"/_kproxy/", nil)
 	req.SetBasicAuth("kproxy", "secreto")
 	resp, _ = http.DefaultClient.Do(req)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("con credenciales: %d", resp.StatusCode)
+		t.Fatalf("with credentials: %d", resp.StatusCode)
 	}
 	resp, _ = http.Get(ts.URL + "/_kproxy/healthz")
 	if resp.StatusCode != http.StatusOK {
@@ -128,12 +128,12 @@ func TestBasicAuth(t *testing.T) {
 	}
 }
 
-// TestRealMitmweb comprueba el proxy contra un mitmweb de verdad:
+// TestRealMitmweb checks the proxy against a real mitmweb:
 // KPROXY_TEST_MITMWEB=ip:15081 go test ./internal/server -run RealMitmweb
 func TestRealMitmweb(t *testing.T) {
 	addr := os.Getenv("KPROXY_TEST_MITMWEB")
 	if addr == "" {
-		t.Skip("KPROXY_TEST_MITMWEB no definido")
+		t.Skip("KPROXY_TEST_MITMWEB not set")
 	}
 	ts := httptest.NewServer(newTestServer(addr, ""))
 	defer ts.Close()

@@ -12,14 +12,14 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// PortInfo es un puerto de contenedor.
+// PortInfo is a container port.
 type PortInfo struct {
 	Name      string `json:"name,omitempty"`
 	Port      int32  `json:"port"`
 	Container string `json:"container,omitempty"`
 }
 
-// PodInfo describe un pod que se puede observar.
+// PodInfo describes a pod that can be watched.
 type PodInfo struct {
 	Name  string     `json:"name"`
 	Ready bool       `json:"ready"`
@@ -27,13 +27,13 @@ type PodInfo struct {
 	Ports []PortInfo `json:"ports"`
 }
 
-// WorkloadInfo describe un Deployment.
+// WorkloadInfo describes a Deployment.
 type WorkloadInfo struct {
 	Name string   `json:"name"`
 	Pods []string `json:"pods"`
 }
 
-// ServicePortInfo describe un puerto de Service.
+// ServicePortInfo describes a Service port.
 type ServicePortInfo struct {
 	Name       string `json:"name,omitempty"`
 	Port       int32  `json:"port"`
@@ -41,14 +41,14 @@ type ServicePortInfo struct {
 	Protocol   string `json:"protocol"`
 }
 
-// ServiceInfo describe un Service.
+// ServiceInfo describes a Service.
 type ServiceInfo struct {
 	Name  string            `json:"name"`
 	Ports []ServicePortInfo `json:"ports"`
 	Pods  []string          `json:"pods"`
 }
 
-// Targets es todo lo que se puede observar en el namespace.
+// Targets is everything that can be watched in the namespace.
 type Targets struct {
 	Namespace   string         `json:"namespace"`
 	Pods        []PodInfo      `json:"pods"`
@@ -56,16 +56,16 @@ type Targets struct {
 	Services    []ServiceInfo  `json:"services"`
 }
 
-// isOwn indica si un objeto es de Kproxy (el propio control plane o algo que creó).
+// isOwn reports whether an object belongs to Kproxy (the control plane itself or something it created).
 func isOwn(l map[string]string) bool {
 	return l[LabelManagedBy] == ManagedByValue || l["app.kubernetes.io/name"] == "kproxy"
 }
 
-// ListTargets devuelve pods, Deployments y Services observables del namespace.
+// ListTargets returns the pods, Deployments and Services in the namespace that can be watched.
 func ListTargets(ctx context.Context, cs kubernetes.Interface, ns string) (*Targets, error) {
 	pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("listando pods: %w", err)
+		return nil, fmt.Errorf("listing pods: %w", err)
 	}
 	t := &Targets{Namespace: ns, Pods: []PodInfo{}, Deployments: []WorkloadInfo{}, Services: []ServiceInfo{}}
 	var live []corev1.Pod
@@ -99,7 +99,7 @@ func ListTargets(ctx context.Context, cs kubernetes.Interface, ns string) (*Targ
 
 	deps, err := cs.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("listando deployments: %w", err)
+		return nil, fmt.Errorf("listing deployments: %w", err)
 	}
 	for _, d := range deps.Items {
 		if isOwn(d.Labels) || d.Spec.Selector == nil {
@@ -114,7 +114,7 @@ func ListTargets(ctx context.Context, cs kubernetes.Interface, ns string) (*Targ
 
 	svcs, err := cs.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("listando services: %w", err)
+		return nil, fmt.Errorf("listing services: %w", err)
 	}
 	for _, s := range svcs.Items {
 		if isOwn(s.Labels) || len(s.Spec.Selector) == 0 && s.Annotations[AnnotationOriginal] == "" {
@@ -159,7 +159,7 @@ func podReady(p *corev1.Pod) bool {
 	return false
 }
 
-// resolveTargetPort traduce el targetPort de un Service al puerto numérico del pod.
+// resolveTargetPort translates a Service targetPort into the pod's numeric port.
 func resolveTargetPort(sp corev1.ServicePort, pod *corev1.Pod) (int32, bool) {
 	switch {
 	case sp.TargetPort.Type == intstr.Int && sp.TargetPort.IntVal == 0:
@@ -180,7 +180,7 @@ func resolveTargetPort(sp corev1.ServicePort, pod *corev1.Pod) (int32, bool) {
 	return 0, false
 }
 
-// resolved es el resultado de resolver lo que pidió el usuario.
+// resolved is the result of resolving what the user asked for.
 type resolved struct {
 	pod         *corev1.Pod
 	podPort     int32
@@ -188,15 +188,15 @@ type resolved struct {
 	servicePort int32
 }
 
-// resolve encuentra el pod, el Service y los puertos para una petición.
+// resolve finds the pod, the Service and the ports for a request.
 //
-// El puerto que da el usuario puede ser el del contenedor o el del Service: se aceptan los dos.
+// The port the user gives can be the container port or the Service port: both are accepted.
 func resolve(ctx context.Context, cs kubernetes.Interface, ns string, req CreateRequest) (*resolved, error) {
 	if req.Name == "" {
-		return nil, fmt.Errorf("falta el nombre del objetivo")
+		return nil, fmt.Errorf("target name is required")
 	}
 	if req.Port <= 0 || req.Port > 65535 {
-		return nil, fmt.Errorf("puerto inválido: %d", req.Port)
+		return nil, fmt.Errorf("invalid port: %d", req.Port)
 	}
 	r := &resolved{}
 	var candidates []corev1.Pod
@@ -239,15 +239,15 @@ func resolve(ctx context.Context, cs kubernetes.Interface, ns string, req Create
 			candidates = pl.Items
 		}
 	default:
-		return nil, fmt.Errorf("tipo de objetivo desconocido: %q", req.Kind)
+		return nil, fmt.Errorf("unknown target kind: %q", req.Kind)
 	}
 
 	r.pod = pickPod(candidates, req.Pod)
 	if req.Pod != "" && r.pod == nil {
-		return nil, fmt.Errorf("el pod %q no pertenece a %s/%s", req.Pod, req.Kind, req.Name)
+		return nil, fmt.Errorf("pod %q does not belong to %s/%s", req.Pod, req.Kind, req.Name)
 	}
 
-	// Buscar un Service que exponga el pod (para el modo Service o la alternativa del modo auto).
+	// Look for a Service that exposes the pod (for Service mode or the auto mode fallback).
 	if r.service == nil && r.pod != nil {
 		svcs, err := cs.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
 		if err == nil {
@@ -288,7 +288,7 @@ func resolve(ctx context.Context, cs kubernetes.Interface, ns string, req Create
 			}
 		}
 		if r.servicePort == 0 {
-			return nil, fmt.Errorf("el service %q no tiene el puerto %d", r.service.Name, req.Port)
+			return nil, fmt.Errorf("service %q has no port %d", r.service.Name, req.Port)
 		}
 	}
 	if r.podPort == 0 && req.Kind != KindService {
@@ -297,7 +297,7 @@ func resolve(ctx context.Context, cs kubernetes.Interface, ns string, req Create
 	return r, nil
 }
 
-// pickPod elige el pod pedido o, si no se pidió ninguno, el primero listo.
+// pickPod picks the requested pod or, if none was requested, the first ready one.
 func pickPod(pods []corev1.Pod, want string) *corev1.Pod {
 	var fallback *corev1.Pod
 	for i := range pods {

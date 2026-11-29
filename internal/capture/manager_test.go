@@ -84,12 +84,12 @@ func waitStatus(t *testing.T, m *Manager, id string, want Status) Capture {
 			return c
 		}
 		if c.Status == StatusFailed && want != StatusFailed {
-			t.Fatalf("la captura falló: %s", c.Message)
+			t.Fatalf("capture failed: %s", c.Message)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	c, _ := m.Get(id)
-	t.Fatalf("estado %q, se esperaba %q (%s)", c.Status, want, c.Message)
+	t.Fatalf("status %q, want %q (%s)", c.Status, want, c.Message)
 	return c
 }
 
@@ -97,16 +97,16 @@ func TestResolvePorts(t *testing.T) {
 	m, _ := newTestManager(t, appPod("web-1", "10.1.0.5"), webService(), webDeployment())
 	ctx := context.Background()
 
-	// Deployment + puerto del contenedor: encuentra el Service que lo expone.
+	// Deployment + container port: finds the Service that exposes it.
 	r, err := resolve(ctx, m.cs, ns, CreateRequest{Kind: KindDeployment, Name: "web", Port: 8080})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.pod.Name != "web-1" || r.podPort != 8080 || r.service == nil || r.servicePort != 80 {
-		t.Fatalf("resolución inesperada: pod=%v podPort=%d svcPort=%d", r.pod.Name, r.podPort, r.servicePort)
+		t.Fatalf("unexpected resolution: pod=%v podPort=%d svcPort=%d", r.pod.Name, r.podPort, r.servicePort)
 	}
 
-	// Service + puerto del Service: traduce el targetPort con nombre al puerto del contenedor.
+	// Service + Service port: translates the named targetPort into the container port.
 	r, err = resolve(ctx, m.cs, ns, CreateRequest{Kind: KindService, Name: "web", Port: 80})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestResolvePorts(t *testing.T) {
 	}
 
 	if _, err := resolve(ctx, m.cs, ns, CreateRequest{Kind: KindService, Name: "web", Port: 1234}); err == nil {
-		t.Fatal("se esperaba error para un puerto que el Service no tiene")
+		t.Fatal("expected an error for a port the Service does not have")
 	}
 }
 
@@ -128,7 +128,7 @@ func TestServiceModeRedirectsAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Simular que el kubelet arranca el pod de mitmproxy.
+	// Simulate the kubelet starting the mitmproxy pod.
 	go func() {
 		for i := 0; i < 500; i++ {
 			p, err := cs.CoreV1().Pods(ns).Get(ctx, mitmPodName(v.ID), metav1.GetOptions{})
@@ -147,14 +147,14 @@ func TestServiceModeRedirectsAndRestores(t *testing.T) {
 
 	svc, _ := cs.CoreV1().Services(ns).Get(ctx, "web", metav1.GetOptions{})
 	if svc.Spec.Selector[LabelCapture] != v.ID || len(svc.Spec.Selector) != 1 {
-		t.Fatalf("selector no redirigido: %v", svc.Spec.Selector)
+		t.Fatalf("selector not redirected: %v", svc.Spec.Selector)
 	}
 	if svc.Spec.Ports[0].TargetPort.IntVal != 15100 || svc.Spec.Ports[1].TargetPort.IntVal != 15101 {
 		t.Fatalf("targetPorts: %v", svc.Spec.Ports)
 	}
 	shadow, err := cs.CoreV1().Services(ns).Get(ctx, shadowName(v.ID), metav1.GetOptions{})
 	if err != nil || shadow.Spec.Selector["app"] != "web" {
-		t.Fatalf("service sombra: %v %v", shadow, err)
+		t.Fatalf("shadow service: %v %v", shadow, err)
 	}
 	pod, _ := cs.CoreV1().Pods(ns).Get(ctx, mitmPodName(v.ID), metav1.GetOptions{})
 	var modes string
@@ -165,12 +165,12 @@ func TestServiceModeRedirectsAndRestores(t *testing.T) {
 	}
 	want := "reverse:http://kproxy-" + v.ID + "-orig.demo.svc:80@15100,reverse:tcp://kproxy-" + v.ID + "-orig.demo.svc:9090@15101"
 	if modes != want {
-		t.Fatalf("modos:\n%s\nse esperaba\n%s", modes, want)
+		t.Fatalf("modes:\n%s\nwant\n%s", modes, want)
 	}
 
-	// La UI no puede capturar dos veces el mismo Service.
+	// The same Service cannot be captured twice.
 	if _, err := m.Create(ctx, CreateRequest{Kind: KindService, Name: "web", Port: 80, Mode: ModeService}); err == nil {
-		t.Fatal("se esperaba error por captura duplicada")
+		t.Fatal("expected an error for a duplicate capture")
 	}
 
 	if err := m.Delete(ctx, v.ID); err != nil {
@@ -178,16 +178,16 @@ func TestServiceModeRedirectsAndRestores(t *testing.T) {
 	}
 	svc, _ = cs.CoreV1().Services(ns).Get(ctx, "web", metav1.GetOptions{})
 	if svc.Spec.Selector["app"] != "web" || svc.Spec.Ports[0].TargetPort.StrVal != "http" || svc.Spec.Ports[1].TargetPort.IntVal != 9090 {
-		t.Fatalf("service no restaurado: %+v", svc.Spec)
+		t.Fatalf("service not restored: %+v", svc.Spec)
 	}
 	if _, ok := svc.Annotations[AnnotationOriginal]; ok {
-		t.Fatal("la anotación sigue en el service")
+		t.Fatal("the annotation is still on the service")
 	}
 	if _, err := cs.CoreV1().Pods(ns).Get(ctx, mitmPodName(v.ID), metav1.GetOptions{}); err == nil {
-		t.Fatal("el pod de mitmproxy sigue existiendo")
+		t.Fatal("the mitmproxy pod still exists")
 	}
 	if _, err := cs.CoreV1().Services(ns).Get(ctx, shadowName(v.ID), metav1.GetOptions{}); err == nil {
-		t.Fatal("el service sombra sigue existiendo")
+		t.Fatal("the shadow service still exists")
 	}
 }
 
@@ -201,11 +201,11 @@ func TestRestoreOrphanServiceOnLoad(t *testing.T) {
 	}
 	got, _ := cs.CoreV1().Services(ns).Get(context.Background(), "web", metav1.GetOptions{})
 	if got.Spec.Selector["app"] != "web" || got.Annotations[AnnotationOriginal] != "" {
-		t.Fatalf("no se restauró el service huérfano: %+v", got)
+		t.Fatalf("orphan service not restored: %+v", got)
 	}
 }
 
-// fakeAgent simula el puerto de control del agente.
+// fakeAgent simulates the agent's control port.
 func fakeAgent(t *testing.T) (port int32, stopped *atomic.Bool) {
 	t.Helper()
 	stopped = &atomic.Bool{}
@@ -237,9 +237,9 @@ func TestEphemeralMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v.Mode != ModeEphemeral {
-		t.Fatalf("modo %s", v.Mode)
+		t.Fatalf("mode %s", v.Mode)
 	}
-	// Simular que el kubelet arranca el contenedor efímero.
+	// Simulate the kubelet starting the ephemeral container.
 	go func() {
 		for i := 0; i < 500; i++ {
 			p, _ := cs.CoreV1().Pods(ns).Get(ctx, "web-1", metav1.GetOptions{})
@@ -264,23 +264,23 @@ func TestEphemeralMode(t *testing.T) {
 		env[e.Name] = e.Value
 	}
 	if env["KPROXY_INBOUND_PORTS"] != "8080" || env["KPROXY_OUTBOUND_PORTS"] != "80,8081" || env["KPROXY_MODE"] != "transparent" {
-		t.Fatalf("env inesperado: %v", env)
+		t.Fatalf("unexpected env: %v", env)
 	}
 	if caps := ec.SecurityContext.Capabilities.Add; len(caps) == 0 || caps[0] != "NET_ADMIN" {
-		t.Fatalf("faltan capacidades: %v", caps)
+		t.Fatalf("missing capabilities: %v", caps)
 	}
 
 	if err := m.Delete(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !stopped.Load() {
-		t.Fatal("no se pidió al agente que parara")
+		t.Fatal("the agent was not asked to stop")
 	}
 }
 
 func TestAutoFallsBackToService(t *testing.T) {
-	// El puerto de control acepta conexiones pero nunca responde, como una IP inalcanzable:
-	// la alternativa no debe esperar a que se agote el timeout HTTP para un agente ya terminado.
+	// The control port accepts connections but never answers, like an unreachable IP:
+	// the fallback must not wait for the HTTP timeout on an agent that already exited.
 	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	t.Cleanup(hang.Close)
 	_, hp, _ := net.SplitHostPort(strings.TrimPrefix(hang.URL, "http://"))
@@ -293,13 +293,13 @@ func TestAutoFallsBackToService(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		// El contenedor efímero termina enseguida, como si faltara NET_ADMIN.
+		// The ephemeral container exits right away, as if NET_ADMIN were missing.
 		for i := 0; i < 500; i++ {
 			p, _ := cs.CoreV1().Pods(ns).Get(ctx, "web-1", metav1.GetOptions{})
 			if len(p.Spec.EphemeralContainers) == 1 {
 				p.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{{
 					Name:  p.Spec.EphemeralContainers[0].Name,
-					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 2, Message: "falta NET_ADMIN"}},
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 2, Message: "missing NET_ADMIN"}},
 				}}
 				_, _ = cs.CoreV1().Pods(ns).UpdateStatus(ctx, p, metav1.UpdateOptions{})
 				break
@@ -318,7 +318,7 @@ func TestAutoFallsBackToService(t *testing.T) {
 	}()
 	c := waitStatus(t, m, v.ID, StatusRunning)
 	if c.Mode != ModeService || !strings.Contains(c.Message, "NET_ADMIN") {
-		t.Fatalf("modo=%s mensaje=%q", c.Mode, c.Message)
+		t.Fatalf("mode=%s message=%q", c.Mode, c.Message)
 	}
 	if err := m.Delete(ctx, v.ID); err != nil {
 		t.Fatal(err)

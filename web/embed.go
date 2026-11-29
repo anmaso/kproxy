@@ -1,9 +1,9 @@
-// Package web contiene la UI estática de Kproxy.
+// Package web holds Kproxy's static UI.
 package web
 
 import "embed"
 
-// FS contiene index.html.
+// FS holds index.html.
 //
 //go:embed index.html
 var FS embed.FS
