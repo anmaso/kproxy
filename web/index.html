@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kproxy</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #111827; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #2563eb; --accent-text: #ffffff; --ok: #059669; --warn: #d97706; --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #171a21; --text: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
+      --accent: #3b82f6; --accent-text: #ffffff; --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 14px; }
+  .ns { color: var(--muted); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  select, input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; background: transparent; color: var(--text); padding: 8px; font: inherit; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: var(--accent-text); }
+  .hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .actions { margin-top: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .btn { border: 0; border-radius: 7px; padding: 9px 16px; font: inherit; cursor: pointer; background: var(--accent); color: var(--accent-text); text-decoration: none; display: inline-block; }
+  .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .err { color: var(--bad); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
+  .st { font-size: 13px; font-weight: 600; }
+  .st.running { color: var(--ok); } .st.starting, .st.stopping { color: var(--warn); } .st.failed, .st.stopped { color: var(--bad); }
+  .msg { font-size: 13px; color: var(--muted); margin-top: 4px; max-width: 380px; }
+  .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Kproxy</h1>
+    <span class="ns" id="ns"></span>
+  </header>
+
+  <section class="card">
+    <h2>Nueva captura</h2>
+    <div class="grid">
+      <div>
+        <label>Tipo de objetivo</label>
+        <div class="seg" id="kind">
+          <button data-v="deployment" class="on">Deployment</button>
+          <button data-v="service">Service</button>
+          <button data-v="pod">Pod</button>
+        </div>
+      </div>
+      <div>
+        <label for="name">Nombre</label>
+        <select id="name"></select>
+      </div>
+      <div id="podWrap">
+        <label for="pod">Pod</label>
+        <select id="pod"></select>
+      </div>
+      <div>
+        <label for="port">Puerto</label>
+        <input id="port" type="number" min="1" max="65535" list="ports" placeholder="8080">
+        <datalist id="ports"></datalist>
+      </div>
+    </div>
+    <div class="grid" style="margin-top:14px">
+      <div>
+        <label for="mode">Modo</label>
+        <select id="mode">
+          <option value="auto">Automático (recomendado)</option>
+          <option value="ephemeral">Contenedor efímero (entrante y saliente)</option>
+          <option value="service">Service (solo entrante, sin permisos especiales)</option>
+        </select>
+        <div class="hint" id="modeHint"></div>
+      </div>
+      <div id="outWrap">
+        <label for="outbound">Puertos salientes a capturar</label>
+        <input id="outbound" value="80" placeholder="80, 8080">
+        <div class="hint">Peticiones HTTP que el pod hace a otros servicios. Vacío para no capturar el saliente.</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="go">Capturar</button>
+      <span class="err" id="err"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Capturas</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Objetivo</th><th>Modo</th><th>Estado</th><th></th></tr></thead>
+        <tbody id="caps"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="noCaps">Todavía no hay capturas.</div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let targets = { pods: [], deployments: [], services: [] };
+let kind = "deployment";
+
+const modeHints = {
+  auto: "Intenta el contenedor efímero y, si el clúster no permite NET_ADMIN, redirige el Service.",
+  ephemeral: "Añade un contenedor con mitmproxy al pod sin reiniciarlo. Necesita NET_ADMIN. El contenedor queda terminado en el pod al parar.",
+  service: "Apunta el Service a un pod de mitmproxy que reenvía a los pods originales. Al parar, el Service vuelve a su estado.",
+};
+
+async function api(path, opts = {}) {
+  const r = await fetch("/_kproxy/api/" + path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 204) return null;
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+function option(value, text) {
+  const o = document.createElement("option");
+  o.value = value; o.textContent = text ?? value;
+  return o;
+}
+
+function podByName(n) { return targets.pods.find((p) => p.name === n); }
+
+function refreshNames() {
+  const sel = $("name"), prev = sel.value;
+  sel.innerHTML = "";
+  const list = kind === "pod" ? targets.pods : kind === "service" ? targets.services : targets.deployments;
+  if (!list.length) sel.appendChild(option("", "(no hay ninguno en el namespace)"));
+  for (const t of list) sel.appendChild(option(t.name));
+  if (list.some((t) => t.name === prev)) sel.value = prev;
+  $("podWrap").style.display = kind === "pod" ? "none" : "";
+  refreshPods();
+}
+
+function refreshPods() {
+  const name = $("name").value, sel = $("pod");
+  sel.innerHTML = "";
+  let pods = [];
+  if (kind === "deployment") pods = (targets.deployments.find((d) => d.name === name) || {}).pods || [];
+  if (kind === "service") pods = (targets.services.find((s) => s.name === name) || {}).pods || [];
+  sel.appendChild(option("", "Cualquiera listo"));
+  for (const p of pods) {
+    const info = podByName(p);
+    sel.appendChild(option(p, p + (info && !info.ready ? " (no listo)" : "")));
+  }
+  refreshPorts();
+}
+
+function refreshPorts() {
+  const dl = $("ports");
+  dl.innerHTML = "";
+  const seen = new Map();
+  const name = $("name").value;
+  if (kind === "service") {
+    const s = targets.services.find((x) => x.name === name);
+    for (const p of (s ? s.ports : [])) seen.set(p.port, `${p.name || "puerto"} → ${p.targetPort}`);
+  } else {
+    let pods = [];
+    if (kind === "pod") pods = [name];
+    else pods = $("pod").value ? [$("pod").value] : ((targets.deployments.find((d) => d.name === name) || {}).pods || []);
+    for (const pn of pods) for (const p of ((podByName(pn) || {}).ports || [])) seen.set(p.port, `${p.name || ""} ${p.container}`.trim());
+  }
+  for (const [port, label] of seen) dl.appendChild(option(port, label));
+  const first = seen.keys().next();
+  if (!first.done && !$("port").dataset.touched) $("port").value = first.value;
+}
+
+function refreshMode() {
+  const m = $("mode").value;
+  $("modeHint").textContent = modeHints[m];
+  $("outWrap").style.display = m === "service" ? "none" : "";
+}
+
+async function loadTargets() {
+  try {
+    targets = await api("targets");
+    $("ns").textContent = "namespace " + targets.namespace;
+    refreshNames();
+  } catch (e) {
+    $("err").textContent = "No se pudieron leer los objetivos: " + e.message;
+  }
+}
+
+const statusText = { starting: "Arrancando…", running: "Capturando", stopping: "Parando…", failed: "Error", stopped: "Parada" };
+const modeText = { ephemeral: "Contenedor efímero", service: "Service", auto: "Automático" };
+
+function td(content) {
+  const el = document.createElement("td");
+  if (content instanceof Node) el.appendChild(content); else el.textContent = content;
+  return el;
+}
+
+async function loadCaptures() {
+  let caps;
+  try { caps = await api("captures"); } catch { return; }
+  const body = $("caps");
+  body.innerHTML = "";
+  $("noCaps").style.display = caps.length ? "none" : "";
+  for (const c of caps) {
+    const tr = document.createElement("tr");
+    const target = document.createElement("div");
+    const where = c.mode === "service" ? `service ${c.service}:${c.servicePort}` : `pod ${c.pod}:${c.podPort}`;
+    target.innerHTML = `<b></b><div class="msg"></div>`;
+    target.querySelector("b").textContent = `${c.kind}/${c.name}`;
+    target.querySelector(".msg").textContent = where + (c.mode === "ephemeral" && c.outboundPorts && c.outboundPorts.length ? ` · saliente ${c.outboundPorts.join(", ")}` : "");
+    tr.appendChild(td(target));
+    tr.appendChild(td(modeText[c.mode] || c.mode));
+    const st = document.createElement("div");
+    st.innerHTML = `<span class="st ${c.status}"></span><div class="msg"></div>`;
+    st.querySelector(".st").textContent = statusText[c.status] || c.status;
+    st.querySelector(".msg").textContent = c.message || "";
+    tr.appendChild(td(st));
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    if (c.webUrl) {
+      const a = document.createElement("a");
+      a.className = "btn"; a.href = c.webUrl; a.textContent = "Ver tráfico";
+      actions.appendChild(a);
+    }
+    const stop = document.createElement("button");
+    stop.className = "btn ghost";
+    stop.textContent = c.status === "running" || c.status === "starting" ? "Parar" : "Quitar";
+    stop.onclick = async () => {
+      stop.disabled = true; stop.textContent = "Parando…";
+      try { await api("captures/" + c.id, { method: "DELETE" }); } catch (e) { alertError(e); }
+      loadCaptures();
+    };
+    actions.appendChild(stop);
+    tr.appendChild(td(actions));
+    body.appendChild(tr);
+  }
+}
+
+function alertError(e) { $("err").textContent = e.message; }
+
+$("kind").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  kind = b.dataset.v;
+  for (const x of $("kind").querySelectorAll("button")) x.classList.toggle("on", x === b);
+  $("port").dataset.touched = "";
+  refreshNames();
+});
+$("name").addEventListener("change", () => { $("port").dataset.touched = ""; refreshPods(); });
+$("pod").addEventListener("change", refreshPorts);
+$("port").addEventListener("input", () => { $("port").dataset.touched = "1"; });
+$("mode").addEventListener("change", refreshMode);
+
+$("go").addEventListener("click", async () => {
+  $("err").textContent = "";
+  const req = {
+    kind, name: $("name").value, pod: kind === "pod" ? "" : $("pod").value,
+    port: parseInt($("port").value, 10), mode: $("mode").value,
+    outboundPorts: $("outbound").value.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0),
+  };
+  if (!req.name) return alertError(new Error("Elige un objetivo."));
+  if (!req.port) return alertError(new Error("Indica el puerto."));
+  $("go").disabled = true;
+  try { await api("captures", { method: "POST", body: JSON.stringify(req) }); await loadCaptures(); }
+  catch (e) { alertError(e); }
+  finally { $("go").disabled = false; }
+});
+
+refreshMode();
+loadTargets();
+loadCaptures();
+setInterval(loadCaptures, 3000);
+setInterval(loadTargets, 15000);
+</script>
+</body>
+</html>
