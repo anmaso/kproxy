@@ -46,6 +46,35 @@ Kproxy proxies each capture's mitmweb. The **View traffic** button opens mitmweb
 
 ## Installation
 
+### Quick start (Docker Hub images)
+
+One command installs Kproxy into the namespace you want to watch, using the images published on Docker Hub (`docker.io/anmaso/kproxy` and `docker.io/anmaso/kproxy-mitm`, for `linux/amd64` and `linux/arm64`):
+
+```sh
+kubectl apply -n my-namespace -f https://raw.githubusercontent.com/anmaso/kproxy/main/deploy/kproxy-dockerhub.yaml
+```
+
+Then open the UI:
+
+```sh
+kubectl -n my-namespace port-forward svc/kproxy 8080:80
+# http://localhost:8080
+```
+
+The namespace must already exist (`kubectl create namespace my-namespace`). Kproxy only sees and changes resources in that namespace.
+
+To remove it:
+
+```sh
+kubectl delete -n my-namespace -f https://raw.githubusercontent.com/anmaso/kproxy/main/deploy/kproxy-dockerhub.yaml
+```
+
+Stop your captures from the UI first, so that redirected Services are restored and mitmproxy pods are deleted.
+
+`deploy/kproxy-dockerhub.yaml` is generated from `deploy/kproxy.yaml` by `hack/gen-dockerhub-manifest.sh`. Edit `deploy/kproxy.yaml` and run the script; CI checks that both files match.
+
+### With kustomize (GHCR images)
+
 ```sh
 # Choose the namespace you want to watch
 cd deploy && kustomize edit set namespace my-namespace && cd ..
@@ -58,16 +87,47 @@ kubectl -n my-namespace port-forward svc/kproxy 8080:80
 
 If you would rather not use kustomize, edit `namespace` in `deploy/kustomization.yaml`.
 
-To protect the UI with a password, create a `kproxy` Secret with a `password` key and uncomment `KPROXY_PASSWORD` in `deploy/kproxy.yaml`. Any username works.
+### Password
+
+To protect the UI with a password, create a `kproxy` Secret with a `password` key and uncomment `KPROXY_PASSWORD` in the manifest you apply. Any username works.
 
 ### Images
 
-The GitHub Actions workflow publishes two images to GHCR on every push to `main`:
+The images are published in two places:
 
-- `ghcr.io/anmaso/kproxy`: the control plane.
-- `ghcr.io/anmaso/kproxy-mitm`: mitmproxy 11.0.2 with `iptables` and the agent (`images/mitm`).
+- **GHCR**, by the GitHub Actions workflow on every push to `main`: `ghcr.io/anmaso/kproxy` and `ghcr.io/anmaso/kproxy-mitm`. If the GHCR packages end up private, make them public or add an `imagePullSecret`.
+- **Docker Hub**, by hand with Podman (see below): `docker.io/anmaso/kproxy` and `docker.io/anmaso/kproxy-mitm`.
 
-If the GHCR packages end up private, make them public or add an `imagePullSecret`.
+`kproxy` is the control plane. `kproxy-mitm` is mitmproxy 11.0.2 with `iptables` and the agent (`images/mitm`).
+
+### Building multi-arch images with Podman
+
+`hack/podman-push.sh` builds both images for `linux/amd64` and `linux/arm64` and pushes them as multi-arch manifest lists:
+
+```sh
+podman login docker.io
+hack/podman-push.sh                               # docker.io/anmaso/*:latest
+REPO=docker.io/someone TAG=v0.1.0 hack/podman-push.sh
+```
+
+It runs these steps for each image:
+
+```sh
+podman manifest rm docker.io/anmaso/kproxy:latest 2>/dev/null || true   # --manifest appends to an existing list
+podman build --platform linux/amd64,linux/arm64 --manifest docker.io/anmaso/kproxy:latest .
+podman manifest push --all docker.io/anmaso/kproxy:latest docker://docker.io/anmaso/kproxy:latest
+
+podman manifest rm docker.io/anmaso/kproxy-mitm:latest 2>/dev/null || true
+podman build --platform linux/amd64,linux/arm64 --manifest docker.io/anmaso/kproxy-mitm:latest images/mitm
+podman manifest push --all docker.io/anmaso/kproxy-mitm:latest docker://docker.io/anmaso/kproxy-mitm:latest
+```
+
+Notes:
+
+- The control plane `Dockerfile` cross-compiles: the Go stage runs on the build machine's own platform (`--platform=$BUILDPLATFORM`) and sets `GOOS`/`GOARCH` from `TARGETOS`/`TARGETARCH`. Go never runs under QEMU emulation, which is slow and can crash (for example, `go mod download` exiting with status 2 on an Apple Silicon Mac).
+- The `kproxy-mitm` image still runs `apt-get` for the foreign architecture, so that step needs emulation. Podman machine on macOS includes it. On Linux, install `qemu-user-static` (with binfmt) first.
+- To check the result: `podman manifest inspect docker.io/anmaso/kproxy:latest` should list both `amd64` and `arm64`.
+- If you push to another repository, run the quick start command with your own manifest, or change both `image:` and `KPROXY_MITM_IMAGE` in it.
 
 ## Configuration
 

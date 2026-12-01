@@ -20,6 +20,8 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: python3 -m py_compile images/mitm/kproxy-agent.py
+      - name: Check deploy/kproxy-dockerhub.yaml is up to date
+        run: hack/gen-dockerhub-manifest.sh && git diff --exit-code deploy/kproxy-dockerhub.yaml
 
   images:
     needs: test
