@@ -1,3 +1,4 @@
 /kproxy
 /bin/
 *.test
+__pycache__/
